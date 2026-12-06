@@ -1,0 +1,947 @@
+import "./style.css";
+import * as THREE from "three";
+import {
+  ViewerScene,
+  type ModelTransform,
+} from "./viewer/scene";
+import { FileDrop } from "./viewer/file-drop";
+import { autoFitCamera } from "./viewer/auto-fit";
+import { MeasureTool } from "./viewer/measure";
+import { pickScenePoint } from "./viewer/pick";
+import {
+  FpsController,
+  type FpsSettings,
+} from "./movement/fps-controller";
+import { BoxManager } from "./movement/box";
+import { BoxCollisionSolver } from "./movement/collision";
+import {
+  loadSettings,
+  saveSettings,
+  type AppSettings,
+  type BoxSettings,
+  type CameraSettings,
+  type WorldSettings,
+} from "./viewer/app-settings";
+import { hFovFromLens } from "./viewer/camera";
+import {
+  buildConfig,
+  configFileName,
+  configMatchesScene,
+  downloadConfig,
+  parseConfig,
+  shortMd5,
+  type ConfigBox,
+  type ConfigCamera,
+  type ConfigModel,
+  type ConfigSpawn,
+  type GsConfig,
+  type SceneIdentity,
+} from "./viewer/config";
+import { hashFile } from "./hash/file-hash";
+import { Hud } from "./ui/hud";
+import {
+  SettingsPanel,
+  type ModelPatch,
+} from "./ui/settings-panel";
+import { BoxEditor } from "./ui/box-editor";
+import { PresetsPanel } from "./ui/presets-panel";
+
+function formatCount(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+  return `${n}`;
+}
+
+/** App settings (meters) → controller settings (scene units via scale). */
+function fpsFromApp(s: AppSettings): FpsSettings {
+  return {
+    scale: s.world.scale,
+    eyeHeightM: s.camera.eyeHeightM,
+    crouchHeightM: s.camera.crouchHeightM,
+    walkSpeedMps: s.camera.walkSpeedMps,
+    sprintMultiplier: s.camera.sprintMultiplier,
+    jumpHeightM: s.camera.jumpHeightM,
+    capsuleRadiusM: s.camera.capsuleRadiusM,
+    mouseSensitivity: s.camera.mouseSensitivity,
+  };
+}
+
+function main(): void {
+  const canvas = document.querySelector<HTMLCanvasElement>("#viewport");
+  const hudRoot = document.getElementById("hud");
+  if (!canvas || !hudRoot) {
+    throw new Error("Missing #viewport or #hud in index.html");
+  }
+
+  let settings = loadSettings();
+  const hud = new Hud(hudRoot);
+
+  let viewer: ViewerScene;
+  try {
+    viewer = new ViewerScene(canvas, {
+      lensMm: settings.camera.lensMm,
+      scale: settings.world.scale,
+      flip: settings.world.flip,
+      renderScale: settings.world.renderScale,
+    });
+    viewer.setGridVisible(settings.world.showGrid);
+    viewer.setPivotMarkerVisible(settings.world.showPivotMarker);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    hud.setFatal(
+      `WebGL could not be initialized.\n${message}\n\nTry a GPU-capable browser with hardware acceleration enabled.`,
+    );
+    return;
+  }
+
+  const controls = new FpsController(viewer.camera, canvas);
+  const boxManager = new BoxManager(viewer.scene);
+  boxManager.setGhosts(settings.boxes.showGhosts);
+  controls.solver = new BoxCollisionSolver(
+    () => viewer.groundY,
+    () => boxManager.boxes,
+  );
+  controls.onLockChange = (locked) => hud.setLocked(locked);
+  controls.onModeChange = (mode) => {
+    if (!editor.active) hud.setMode(mode);
+  };
+  controls.applySettings(fpsFromApp(settings));
+
+  // Box editor (Tab): owns its own key/mouse handlers; the controller's
+  // unlocked-look flag lets it aim the frozen camera with a free cursor.
+  const editor = new BoxEditor(
+    canvas,
+    viewer,
+    controls,
+    boxManager,
+    () => settings.world.scale,
+  );
+  editor.onModeChange = (on) => {
+    hud.setEditMode(on);
+    hud.setMode(on ? "edit" : controls.mode);
+    hud.setLocked(controls.locked);
+  };
+  editor.onBoxesChanged = () => panel.setBoxCount(boxManager.count);
+  editor.onFirstPlace = () =>
+    hud.toast(
+      "Placed — drag to move · R rotate · G scale · Del delete · dblclick kind",
+      "info",
+      6000,
+    );
+
+  const drop = new FileDrop(hud.dropZone);
+  drop.onUnsupported = (name) =>
+    hud.toast(
+      `${name} — unsupported type (drop .ply/.sog/.spz/.splat/.ksplat)`,
+      "error",
+      6000,
+    );
+  drop.onConfig = (file) => {
+    void handleConfigFile(file);
+  };
+  drop.onSplat = (file) => {
+    void loadSplat(file);
+  };
+
+  // H hides the hints strip; B/C/G manage the sample box set.
+  const onKeyH = (e: KeyboardEvent): void => {
+    if (e.code === "KeyH") hud.hideHints();
+  };
+  const onKeyBoxes = (e: KeyboardEvent): void => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      return;
+    }
+    // B/G are editor gestures (R/G) while editing — don't double-handle.
+    if ((e.code === "KeyB" || e.code === "KeyG") && editor.active) return;
+    if (e.code === "KeyB") {
+      addSampleBoxes();
+    } else if (e.code === "KeyC") {
+      boxManager.clear();
+      editor.select(null);
+      panel.setBoxCount(0);
+      hud.toast("Boxes cleared", "info");
+    } else if (e.code === "KeyG") {
+      patchBoxes({ showGhosts: !settings.boxes.showGhosts });
+    }
+  };
+  window.addEventListener("keydown", onKeyH);
+  window.addEventListener("keydown", onKeyBoxes);
+
+  // -------------------------------------------------------- settings + measure
+
+  const measure = new MeasureTool(viewer);
+  const panel = new SettingsPanel(hudRoot, settings, {
+    onCamera: (patch) => patchCamera(patch),
+    onWorld: (patch) => patchWorld(patch),
+    onBoxes: (patch) => patchBoxes(patch),
+    onAddSampleBoxes: () => addSampleBoxes(),
+    onClearBoxes: () => {
+      boxManager.clear();
+      editor.select(null);
+      panel.setBoxCount(0);
+      hud.toast("Boxes cleared", "info");
+    },
+    onToggleEdit: () => editor.toggle(),
+    onCalibrate: () => {
+      if (pivotPicking) setPivotPicking(false);
+      measure.start();
+    },
+    onCalibrationApply: (realMeters) => {
+      if (lastMeasureDistance > 1e-9 && realMeters > 0) {
+        const scale = realMeters / lastMeasureDistance;
+        patchWorld({ scale });
+        hud.toast(
+          `World scale set to ${Number(scale.toPrecision(4))} m/unit`,
+          "ok",
+        );
+      }
+    },
+    onCalibrationCancel: () => measure.cancel(),
+    onOpen: () => {
+      if (document.pointerLockElement) document.exitPointerLock();
+    },
+    onModel: (patch) => applyModel(patch),
+    onModelPivotPick: () => setPivotPicking(!pivotPicking),
+    onModelCenterPivot: () => commitModelPreset(true),
+    onModelReset: () => commitModelPreset(false),
+    onModelFrame: () => frameModel(),
+  });
+
+  // Views tab (presets): capture/rename/delete camera poses, keys 1–9.
+  const presets = new PresetsPanel({
+    getPose: readPose,
+    onApply: (pose) => goToPose(pose, false),
+    onSaveConfig: saveConfig,
+    isDisabled: () => editor.active || measure.active,
+  });
+  panel.attachViewsBody(presets.host);
+
+  let lastMeasureDistance = 0;
+  measure.onStateChange = (active, step) => {
+    controls.lockEnabled = !active;
+    if (!active) {
+      panel.setCalibration({ kind: "idle" });
+      return;
+    }
+    if (document.pointerLockElement) document.exitPointerLock();
+    panel.setCalibration({ kind: "picking", step });
+  };
+  measure.onDistance = (sceneDistance) => {
+    lastMeasureDistance = sceneDistance;
+    panel.setCalibration({
+      kind: "result",
+      sceneDistance,
+      guessMeters: sceneDistance * settings.world.scale,
+    });
+  };
+
+  // ------------------------------------------------------------- model transform
+
+  let pivotPicking = false;
+
+  /**
+   * Keep the player inside the (possibly transformed) scene: clamp to the
+   * world bounds and drop onto the floor. Boxes stay where the user put
+   * them; they are not part of the model transform. Fly mode is free
+   * flight — the player is left where they are.
+   */
+  function clampPlayerToScene(): void {
+    if (controls.mode === "fly") return;
+    const p = controls.position;
+    const bbox = viewer.boundingBox;
+    if (bbox) {
+      p.x = THREE.MathUtils.clamp(p.x, bbox.min.x, bbox.max.x);
+      p.z = THREE.MathUtils.clamp(p.z, bbox.min.z, bbox.max.z);
+    }
+    p.y = Math.max(p.y, viewer.groundY);
+    controls.velocity.set(0, 0, 0);
+  }
+
+  /** Repopulate the Model tab from the viewer's live transform. */
+  function syncModelPanel(): void {
+    const t = viewer.getModelTransform();
+    const deg = (r: number) => (r * 180) / Math.PI;
+    panel.syncModel(
+      {
+        offset: [...t.offset],
+        pivot: [...t.pivot],
+        rot: { x: deg(t.rot.x), y: deg(t.rot.y), z: deg(t.rot.z) },
+        scale: t.scale,
+      },
+      pivotPicking,
+    );
+  }
+
+  /** A Model tab field commit; `undefined` axes/fields are left as-is. */
+  function applyModel(patch: ModelPatch): void {
+    if (!viewer.splatMesh) {
+      hud.toast("Drop a splat file first", "info");
+      return;
+    }
+    const t = viewer.getModelTransform();
+    const deg2rad = (d: number) => (d * Math.PI) / 180;
+    const mergeVec = (
+      cur: [number, number, number],
+      next?: [number | undefined, number | undefined, number | undefined],
+    ): [number, number, number] =>
+      next
+        ? ([0, 1, 2].map((i) => next[i] ?? cur[i]) as [number, number, number])
+        : cur;
+    const scale = Math.max(patch.scale ?? t.scale, 1e-4);
+    viewer.setModelTransform({
+      offset: mergeVec(t.offset, patch.offset),
+      pivot: mergeVec(t.pivot, patch.pivot),
+      rot: {
+        x: patch.rot?.x != null ? deg2rad(patch.rot.x) : t.rot.x,
+        y: patch.rot?.y != null ? deg2rad(patch.rot.y) : t.rot.y,
+        z: patch.rot?.z != null ? deg2rad(patch.rot.z) : t.rot.z,
+      },
+      scale,
+    });
+    clampPlayerToScene();
+    syncModelPanel();
+  }
+
+  /** The "Center pivot" / "Reset" buttons. */
+  function commitModelPreset(center: boolean): void {
+    if (!viewer.splatMesh) {
+      hud.toast("Drop a splat file first", "info");
+      return;
+    }
+    if (center) viewer.centerPivot();
+    else viewer.resetModelTransform();
+    clampPlayerToScene();
+    syncModelPanel();
+  }
+
+  /** Arm/disarm click-to-place-pivot (mutually exclusive with the measure). */
+  function setPivotPicking(on: boolean): void {
+    if (pivotPicking === on) return;
+    pivotPicking = on;
+    if (on && measure.active) measure.cancel();
+    controls.lockEnabled = !on;
+    if (on && document.pointerLockElement) document.exitPointerLock();
+    panel.setModelPicking(on);
+    hud.toast(
+      on ? "Click the scene to move the pivot (Esc cancels)" : "Pivot picking off",
+      "info",
+      4000,
+    );
+  }
+
+  /**
+   * A clicked world point → the as-loaded pivot coordinate, so the pivot
+   * lands where the user clicked. (world = offset + pivot + s·R·(u − pivot))
+   */
+  function placePivotAt(world: THREE.Vector3): void {
+    const t = viewer.getModelTransform();
+    const v = world
+      .clone()
+      .sub(new THREE.Vector3(...t.offset))
+      .sub(new THREE.Vector3(...t.pivot));
+    v.applyQuaternion(
+      new THREE.Quaternion()
+        .setFromEuler(new THREE.Euler(t.rot.x, t.rot.y, t.rot.z))
+        .invert(),
+    );
+    v.multiplyScalar(1 / Math.max(t.scale, 1e-4));
+    const pivot = new THREE.Vector3(...t.pivot).add(v);
+    viewer.setModelTransform({ ...t, pivot: [pivot.x, pivot.y, pivot.z] });
+    clampPlayerToScene();
+    syncModelPanel();
+  }
+
+  const onPivotPickClick = (e: MouseEvent): void => {
+    if (!pivotPicking || editor.active || measure.active) return;
+    const point = pickScenePoint(viewer, e.clientX, e.clientY);
+    if (!point) return;
+    placePivotAt(point);
+    setPivotPicking(false);
+  };
+  viewer.renderer.domElement.addEventListener("click", onPivotPickClick);
+
+  const onPivotPickKey = (e: KeyboardEvent): void => {
+    if (e.code === "Escape" && pivotPicking) setPivotPicking(false);
+  };
+  window.addEventListener("keydown", onPivotPickKey);
+
+  /**
+   * Re-fit the camera to the robust content box (p02–p98 of the splats,
+   * after the model transform) — stray splats don't push the camera away.
+   * The on-load auto-fit (full bounds) is unchanged.
+   */
+  function frameModel(): void {
+    if (!viewer.splatMesh) {
+      hud.toast("Drop a splat file first", "info");
+      return;
+    }
+    const box = viewer.contentBoxInWorld();
+    if (!box) return;
+    if (document.pointerLockElement) document.exitPointerLock();
+    autoFitCamera(viewer.camera, box);
+    controls.syncFromCamera();
+    clampPlayerToScene();
+    hud.toast("Framed the model content (strays ignored)", "info", 4000);
+  }
+
+  function patchCamera(patch: Partial<CameraSettings>): void {
+    applySettings({ ...settings, camera: { ...settings.camera, ...patch } });
+  }
+
+  function patchWorld(patch: Partial<WorldSettings>): void {
+    applySettings({ ...settings, world: { ...settings.world, ...patch } });
+  }
+
+  function patchBoxes(patch: Partial<BoxSettings>): void {
+    applySettings({ ...settings, boxes: { ...settings.boxes, ...patch } });
+  }
+
+  /**
+   * A wall/floor set sized for the test room (scripts/gen-test-ply.mjs):
+   * colliders for the table + crates, plus deliberate test shapes — a 10 cm
+   * step-up pad, a 0.4 m jump-on crate, a crouch-under beam and a partition.
+   * Sized in meters, converted to scene units via the world scale.
+   */
+  function addSampleBoxes(): void {
+    const bbox = viewer.boundingBox;
+    if (!bbox) {
+      hud.toast("Drop a splat file first — the sample set follows its floor", "info");
+      return;
+    }
+    boxManager.clear();
+    const u = 1 / settings.world.scale; // scene units per meter
+    const cx = (bbox.min.x + bbox.max.x) / 2;
+    const cz = (bbox.min.z + bbox.max.z) / 2;
+    const g = viewer.groundY;
+    const at = (x: number, y: number, z: number) =>
+      new THREE.Vector3(cx + x * u, g + y * u, cz + z * u);
+    const sz = (x: number, y: number, z: number) =>
+      new THREE.Vector3(x * u, y * u, z * u);
+
+    boxManager.add({ pos: at(1.5, 0.375, -1), size: sz(1.6, 0.75, 0.8), rotY: 0, kind: "wall" }); // table
+    boxManager.add({ pos: at(-2.5, 0.2, 1.5), size: sz(0.4, 0.4, 0.4), rotY: 0, kind: "wall" }); // crate
+    boxManager.add({ pos: at(-3.6, 0.2, 1.5), size: sz(0.4, 0.4, 0.4), rotY: 0, kind: "wall" }); // crate
+    boxManager.add({ pos: at(-2.5, 1.0, 1.5), size: sz(0.4, 0.4, 0.4), rotY: 0, kind: "wall" }); // floating crate
+    boxManager.add({ pos: at(0.5, 0.05, 2.2), size: sz(3, 0.1, 2), rotY: 0, kind: "floor" }); // step-up pad
+    boxManager.add({ pos: at(3.2, 0.2, 2.2), size: sz(0.8, 0.4, 0.8), rotY: 0, kind: "floor" }); // jump-on crate
+    boxManager.add({ pos: at(0, 1.15, -2.5), size: sz(3, 0.3, 0.3), rotY: 0, kind: "wall" }); // crouch-under beam
+    boxManager.add({ pos: at(4.7, 1, -2.5), size: sz(0.2, 2, 3), rotY: 0, kind: "wall" }); // partition
+    panel.setBoxCount(boxManager.count);
+    hud.toast(
+      `Added ${boxManager.count} sample boxes (C clears, G ghosts)`,
+      "ok",
+    );
+  }
+
+  /** Apply a full settings state to every system, then persist. */
+  function applySettings(next: AppSettings): void {
+    const prev = settings;
+    settings = next;
+    controls.applySettings(fpsFromApp(next));
+    viewer.setLensMm(next.camera.lensMm);
+    viewer.setWorldScale(next.world.scale);
+    viewer.setRenderScale(next.world.renderScale);
+    viewer.setGridVisible(next.world.showGrid);
+    viewer.setPivotMarkerVisible(next.world.showPivotMarker);
+    boxManager.setGhosts(next.boxes.showGhosts);
+    if (next.world.flip !== prev.world.flip) {
+      viewer.setFlip(next.world.flip);
+      mirrorPlayerForFlip();
+      boxManager.mirrorFlip();
+    }
+    panel.sync(next, boxManager.count);
+    saveSettings(next);
+  }
+
+  /**
+   * The flip is a 180° rotation about X through the origin, so the player's
+   * coordinates mirror with it. Clamp to the (new) bounds and drop onto the
+   * new floor; an off-center scene ends with the player at its edge.
+   */
+  function mirrorPlayerForFlip(): void {
+    const p = controls.position;
+    p.set(p.x, -p.y, -p.z);
+    clampPlayerToScene();
+  }
+
+  const onResize = (): void =>
+    viewer.resize(window.innerWidth, window.innerHeight);
+  window.addEventListener("resize", onResize);
+  onResize();
+
+  hud.setFile(null);
+  hud.setMode(controls.mode);
+  hud.setLocked(controls.locked);
+
+  // Debug/test hook (dev tools: window.__gs).
+  (window as unknown as Record<string, unknown>).__gs = {
+    three: THREE,
+    viewer,
+    controls,
+    hud,
+    drop,
+    measure,
+    panel,
+    editor,
+    boxes: boxManager,
+    presets,
+    addSampleBoxes,
+    applySettings,
+    getSettings: () => settings,
+    saveConfig,
+    applyConfig,
+    handleConfigFile,
+    goToPose,
+    getModelTransform: () => viewer.getModelTransform(),
+    setModelTransform: (t: ModelTransform) => {
+      viewer.setModelTransform(t);
+      clampPlayerToScene();
+      syncModelPanel();
+    },
+    setPivotPicking,
+    frameModel,
+    getSceneInfo: () => sceneInfo,
+    getPendingConfig: () => pendingConfig,
+    setPendingConfig: (c: GsConfig | null) => storePending(c),
+    config: {
+      parseConfig,
+      configMatchesScene,
+      buildConfig,
+      downloadConfig,
+      configFileName,
+      shortMd5,
+    },
+  };
+
+  let loading = false;
+
+  // ------------------------------------------------- scene identity + config
+
+  const PENDING_CONFIG_KEY = "gs-viewer:pending-config:v1";
+
+  /** The loaded splat, as a config would record it. */
+  let sceneInfo: SceneIdentity | null = null;
+  /** A config stored before its file arrived (memory + sessionStorage). */
+  let pendingConfig: GsConfig | null = null;
+  /** In-flight hash token — stale results are ignored after a re-drop. */
+  let hashToken = 0;
+
+  function storePending(config: GsConfig | null): void {
+    pendingConfig = config;
+    try {
+      if (config) {
+        sessionStorage.setItem(PENDING_CONFIG_KEY, JSON.stringify(config));
+      } else {
+        sessionStorage.removeItem(PENDING_CONFIG_KEY);
+      }
+    } catch {
+      // Session storage unavailable (private mode) — memory copy still works.
+    }
+  }
+
+  /** Restore a pending config across an accidental page reload. */
+  function restorePending(): GsConfig | null {
+    let restored: GsConfig | null = null;
+    try {
+      const raw = sessionStorage.getItem(PENDING_CONFIG_KEY);
+      if (raw) restored = parseConfig(raw);
+    } catch {
+      restored = null;
+      try {
+        sessionStorage.removeItem(PENDING_CONFIG_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    pendingConfig = restored;
+    return restored;
+  }
+
+  async function handleConfigFile(file: File): Promise<void> {
+    let text: string;
+    try {
+      text = await file.text();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      hud.toast(`Couldn't read ${file.name}: ${message}`, "error", 6000);
+      return;
+    }
+    let config: GsConfig;
+    try {
+      config = parseConfig(text);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      hud.toast(`${file.name}: ${message}`, "error", 6000);
+      return;
+    }
+
+    if (!sceneInfo) {
+      // No splat loaded yet — hold it and wait for its file.
+      storePending(config);
+      hud.toast(
+        `Config stored — drop ${config.scene.name} to apply it`,
+        "info",
+        5000,
+      );
+      return;
+    }
+
+    const match = configMatchesScene(config, sceneInfo);
+    if (match.matched) {
+      applyConfig(config);
+      storePending(null);
+      hud.toast(`Applied saved config for ${config.scene.name}`, "ok", 5000);
+    } else if (match.reason === "hash-pending") {
+      storePending(config);
+      hud.toast(
+        `Waiting for ${sceneInfo.name} to finish hashing…`,
+        "info",
+      );
+    } else {
+      // Mismatch: keep the pending config in case a matching file arrives.
+      storePending(config);
+      const detail =
+        match.reason === "md5-mismatch"
+          ? `md5 ${shortMd5(config.scene.md5)} ≠ the loaded file`
+          : `saved for "${config.scene.name}", but ${sceneInfo.name} is loaded`;
+      hud.toast(`Config not applied — ${detail}`, "error", 6000);
+    }
+  }
+
+  /** Re-check a stored config once the scene's md5 lands. */
+  function tryApplyPending(): void {
+    if (!pendingConfig || !sceneInfo || !sceneInfo.md5) return;
+    const match = configMatchesScene(pendingConfig, sceneInfo);
+    if (match.matched) {
+      applyConfig(pendingConfig);
+      storePending(null);
+      hud.toast(
+        `Loaded ${sceneInfo.name} + applied saved config`,
+        "ok",
+        5000,
+      );
+    } else if (match.reason !== "hash-pending") {
+      hud.toast(
+        `Stored config is for ${pendingConfig.scene.name} — doesn't match ${sceneInfo.name}`,
+        "info",
+        5000,
+      );
+    }
+  }
+
+  // ------------------------------------------------------------- view transition
+
+  interface CamTarget {
+    pos: THREE.Vector3; // feet, scene units
+    yaw: number;
+    pitch: number;
+    lensMm: number;
+  }
+
+  let camTransition: {
+    start: CamTarget;
+    target: CamTarget;
+    t0: number;
+    dur: number;
+  } | null = null;
+
+  /** Convert a saved pose (meters, camera position) to a controller pose. */
+  function poseToScene(pose: ConfigSpawn): CamTarget {
+    const scale = settings.world.scale;
+    return {
+      pos: new THREE.Vector3(
+        pose.pos[0] / scale,
+        pose.pos[1] / scale - settings.camera.eyeHeightM / scale,
+        pose.pos[2] / scale,
+      ),
+      yaw: pose.yaw,
+      pitch: pose.pitch,
+      lensMm: pose.lensMm,
+    };
+  }
+
+  function goToPose(pose: ConfigSpawn, instant: boolean): void {
+    if (!viewer.boundingBox) return; // no scene loaded
+    const target = poseToScene(pose);
+    if (instant) {
+      controls.position.copy(target.pos);
+      controls.yaw = target.yaw;
+      controls.pitch = target.pitch;
+      controls.velocity.set(0, 0, 0);
+      patchCamera({ lensMm: target.lensMm });
+      controls.applyCamera();
+      return;
+    }
+    camTransition = {
+      start: {
+        pos: controls.position.clone(),
+        yaw: controls.yaw,
+        pitch: controls.pitch,
+        lensMm: settings.camera.lensMm,
+      },
+      target,
+      t0: performance.now(),
+      dur: 900,
+    };
+    controls.transitioning = true;
+  }
+
+  function stepCamTransition(now: number): void {
+    if (!camTransition) return;
+    const t = Math.min(1, (now - camTransition.t0) / camTransition.dur);
+    const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const { start, target } = camTransition;
+    controls.position.lerpVectors(start.pos, target.pos, e);
+    const dy = Math.atan2(
+      Math.sin(target.yaw - start.yaw),
+      Math.cos(target.yaw - start.yaw),
+    ); // shortest arc
+    controls.yaw = start.yaw + dy * e;
+    controls.pitch = start.pitch + (target.pitch - start.pitch) * e;
+    viewer.setLensMm(start.lensMm + (target.lensMm - start.lensMm) * e);
+    controls.velocity.set(0, 0, 0);
+    controls.applyCamera();
+    if (t >= 1) {
+      camTransition = null;
+      controls.transitioning = false;
+      // The view's lens becomes the standing lens setting (it's in the config).
+      patchCamera({ lensMm: target.lensMm });
+    }
+  }
+
+  /** The current camera pose in meters — what a captured view stores. */
+  function readPose(): ConfigSpawn {
+    const scale = settings.world.scale;
+    const p = viewer.camera.position;
+    return {
+      pos: [p.x * scale, p.y * scale, p.z * scale],
+      yaw: controls.yaw,
+      pitch: controls.pitch,
+      lensMm: settings.camera.lensMm,
+    };
+  }
+
+  // --------------------------------------------------------------- config apply/save
+
+  /** Apply a parsed config to the loaded scene (scale, model, camera, boxes, views, spawn). */
+  function applyConfig(config: GsConfig): void {
+    if (!sceneInfo) return;
+    // 1) World scale first — the model transform + boxes below are stored in
+    //    meters and converted with the *new* scale.
+    patchWorld({ scale: config.world.scale });
+
+    // 2) Model transform: meters → scene units via the (new) scale.
+    if (config.model) {
+      const u = 1 / settings.world.scale;
+      const deg2rad = (d: number) => (d * Math.PI) / 180;
+      viewer.setModelTransform({
+        offset: [
+          config.model.offset[0] * u,
+          config.model.offset[1] * u,
+          config.model.offset[2] * u,
+        ],
+        pivot: [
+          config.model.pivot[0] * u,
+          config.model.pivot[1] * u,
+          config.model.pivot[2] * u,
+        ],
+        rot: {
+          x: deg2rad(config.model.rot.x),
+          y: deg2rad(config.model.rot.y),
+          z: deg2rad(config.model.rot.z),
+        },
+        scale: config.model.scale,
+      });
+      clampPlayerToScene();
+      syncModelPanel();
+    }
+
+    // 3) Camera settings.
+    applySettings({
+      ...settings,
+      camera: {
+        ...settings.camera,
+        lensMm: config.camera.lensMm,
+        eyeHeightM: config.camera.eyeHeightM,
+        crouchHeightM: config.camera.crouchHeightM,
+        walkSpeedMps: config.camera.walkSpeedMps,
+        sprintMultiplier: config.camera.sprintMultiplier,
+        jumpHeightM: config.camera.jumpHeightM,
+        capsuleRadiusM: config.camera.capsuleRadiusM,
+        mouseSensitivity: config.camera.mouseSensitivity,
+      },
+    });
+
+    // 4) Boxes: meters → scene units via the (new) scale.
+    boxManager.clear();
+    editor.select(null);
+    const u = 1 / settings.world.scale;
+    for (const b of config.boxes) {
+      boxManager.add({
+        pos: new THREE.Vector3(b.pos[0] * u, b.pos[1] * u, b.pos[2] * u),
+        size: new THREE.Vector3(b.size[0] * u, b.size[1] * u, b.size[2] * u),
+        rotY: b.rotY,
+        kind: b.kind,
+      });
+    }
+    panel.setBoxCount(boxManager.count);
+
+    // 5) Views + spawn into the presets panel.
+    presets.setViews(config.views);
+    presets.setSpawn(config.spawn);
+
+    // 6) Glide to the spawn view.
+    if (config.spawn) goToPose(config.spawn, false);
+  }
+
+  /** Assemble the current app state into a config and download it. */
+  function saveConfig(): void {
+    if (!sceneInfo) {
+      hud.toast("Load a splat file first — a config is tied to one", "info");
+      return;
+    }
+    const scale = settings.world.scale;
+    const camera: ConfigCamera = {
+      lensMm: settings.camera.lensMm,
+      hFovDeg: hFovFromLens(settings.camera.lensMm),
+      eyeHeightM: settings.camera.eyeHeightM,
+      crouchHeightM: settings.camera.crouchHeightM,
+      walkSpeedMps: settings.camera.walkSpeedMps,
+      sprintMultiplier: settings.camera.sprintMultiplier,
+      jumpHeightM: settings.camera.jumpHeightM,
+      capsuleRadiusM: settings.camera.capsuleRadiusM,
+      mouseSensitivity: settings.camera.mouseSensitivity,
+    };
+    const boxes: ConfigBox[] = boxManager.boxes.map((b) => ({
+      pos: [b.pos.x * scale, b.pos.y * scale, b.pos.z * scale],
+      size: [b.size.x * scale, b.size.y * scale, b.size.z * scale],
+      rotY: b.rotY,
+      kind: b.kind,
+    }));
+    const t = viewer.getModelTransform();
+    const deg = (r: number) => (r * 180) / Math.PI;
+    const model: ConfigModel = {
+      offset: [t.offset[0] * scale, t.offset[1] * scale, t.offset[2] * scale],
+      pivot: [t.pivot[0] * scale, t.pivot[1] * scale, t.pivot[2] * scale],
+      rot: { x: deg(t.rot.x), y: deg(t.rot.y), z: deg(t.rot.z) },
+      scale: t.scale,
+    };
+    const config = buildConfig({
+      scene: {
+        name: sceneInfo.name,
+        size: sceneInfo.size,
+        md5: sceneInfo.md5,
+      },
+      world: { scale: settings.world.scale },
+      model,
+      camera,
+      spawn: presets.getSpawn(),
+      views: presets.getViews(),
+      boxes,
+    });
+    downloadConfig(config, sceneInfo.name);
+    hud.toast(
+      `Saved ${configFileName(sceneInfo.name)} — drop it with the PLY to restore this setup`,
+      "ok",
+      6000,
+    );
+  }
+
+  async function loadSplat(file: File): Promise<void> {
+    if (loading) {
+      hud.toast("A file is already loading — one moment", "info");
+      return;
+    }
+    loading = true;
+    hud.setProgress(0.03, `Reading ${file.name}…`);
+    try {
+      const info = await viewer.loadSplat(file, (f) =>
+        hud.setProgress(0.03 + f * 0.97, `Decoding ${file.name}…`),
+      );
+      autoFitCamera(viewer.camera, info.bbox);
+      controls.syncFromCamera();
+      controls.setMode("fly");
+      // Boxes/views were placed for the previous scene; the new floor is
+      // unknown. (A matching pending config re-applies its set below.)
+      boxManager.clear();
+      editor.select(null);
+      panel.setBoxCount(0);
+      presets.setViews([]);
+      presets.setSpawn(null);
+      // A new model starts as-loaded (pivot at its content center).
+      syncModelPanel();
+      clampPlayerToScene();
+
+      sceneInfo = { name: info.fileName, size: file.size, md5: null };
+      hud.setFile({
+        name: info.fileName,
+        size: info.fileSize,
+        splatCount: info.splatCount,
+      });
+      hud.setMode(controls.mode);
+      hud.toast(
+        `Loaded ${info.fileName} · ${formatCount(info.splatCount)} splats`,
+        "ok",
+      );
+
+      // Hash the file in the background (worker) for config matching.
+      const token = ++hashToken;
+      hud.setHash(null, 0);
+      void hashFile(file, (fraction) => {
+        if (token === hashToken) hud.setHash(null, fraction);
+      })
+        .then((md5) => {
+          if (token !== hashToken || !sceneInfo) return;
+          sceneInfo.md5 = md5;
+          hud.setHash(md5, null);
+          tryApplyPending();
+        })
+        .catch((err) => {
+          if (token !== hashToken) return;
+          console.error(err);
+          hud.toast("Couldn't hash the file (md5 unavailable)", "error", 6000);
+        });
+    } catch (err) {
+      console.error(err);
+      const message = err instanceof Error ? err.message : String(err);
+      hud.toast(`Couldn't load ${file.name}: ${message}`, "error", 8000);
+    } finally {
+      loading = false;
+      hud.setProgress(null);
+    }
+  }
+
+  // A pending config may have survived an accidental reload.
+  const restoredConfig = restorePending();
+  if (restoredConfig) {
+    hud.toast(
+      `Stored config for ${restoredConfig.scene.name} — drop that file to apply it`,
+      "info",
+      6000,
+    );
+  }
+
+  let last = 0;
+  viewer.renderer.setAnimationLoop((time: number) => {
+    const dt = last ? Math.min((time - last) / 1000, 0.1) : 0;
+    last = time;
+    if (camTransition) stepCamTransition(time);
+    controls.update(dt);
+    viewer.render();
+    hud.tickFps(dt);
+  });
+}
+
+try {
+  main();
+} catch (err) {
+  console.error(err);
+  const div = document.createElement("div");
+  div.style.cssText =
+    "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#f0635c;font-family:monospace;font-size:13px;white-space:pre-wrap;";
+  div.textContent = `Failed to start:\n${
+    err instanceof Error ? err.stack ?? err.message : String(err)
+  }`;
+  document.body.append(div);
+}
