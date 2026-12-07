@@ -545,7 +545,7 @@ export class SettingsPanel {
 
     const note = el("div", "hint");
     note.textContent =
-      "The purple marker is the pivot; rotation and scale act about it. " +
+      "The marker is the pivot; rotation and scale act about it. " +
       "Click the viewport to move it. Saved in the scene config, per model.";
     const wrap = el("div", "boxtools");
     wrap.append(row, note);

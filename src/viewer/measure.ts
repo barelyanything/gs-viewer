@@ -99,7 +99,7 @@ export class MeasureTool {
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(size, 12, 8),
       new THREE.MeshBasicMaterial({
-        color: 0x7c5cff,
+        color: 0xf5f5f6,
         depthTest: false,
         transparent: true,
         opacity: 0.9,

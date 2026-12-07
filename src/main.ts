@@ -938,7 +938,7 @@ try {
   console.error(err);
   const div = document.createElement("div");
   div.style.cssText =
-    "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#f0635c;font-family:monospace;font-size:13px;white-space:pre-wrap;";
+    "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#ef6a5e;font-family:monospace;font-size:13px;white-space:pre-wrap;";
   div.textContent = `Failed to start:\n${
     err instanceof Error ? err.stack ?? err.message : String(err)
   }`;

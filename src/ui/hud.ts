@@ -64,7 +64,11 @@ export class Hud {
     p.textContent = "Drop a gaussian splat file to start";
     const fmts = document.createElement("div");
     fmts.className = "fmts";
-    fmts.textContent = ".ply  .sog  .spz  .splat  .ksplat";
+    for (const ext of [".ply", ".sog", ".spz", ".splat", ".ksplat"]) {
+      const chip = document.createElement("span");
+      chip.textContent = ext;
+      fmts.append(chip);
+    }
     this.emptyCard.append(h1, p, fmts);
     this.emptyCard.classList.add("on");
 
@@ -96,7 +100,12 @@ export class Hud {
     this.dropZone.id = "dropzone";
     const inner = document.createElement("div");
     inner.className = "inner";
-    inner.textContent = "Release to load";
+    const arrow = document.createElement("div");
+    arrow.className = "arrow";
+    arrow.textContent = "↓";
+    const label = document.createElement("div");
+    label.textContent = "Release to load";
+    inner.append(arrow, label);
     this.dropZone.append(inner);
 
     this.toasts = el("div");

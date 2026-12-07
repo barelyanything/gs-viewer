@@ -27,7 +27,7 @@ export interface WorldSettings {
   renderScale: number;
   /** Show the ground grid (the y=0 reference plane). */
   showGrid: boolean;
-  /** Show the purple pivot marker in the viewport. */
+  /** Show the pivot marker in the viewport. */
   showPivotMarker: boolean;
 }
 

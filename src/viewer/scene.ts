@@ -179,7 +179,7 @@ export class ViewerScene {
     if (this.groundGrid) this.groundGrid.visible = visible;
   }
 
-  /** Show/hide the purple pivot marker. */
+  /** Show/hide the pivot marker. */
   setPivotMarkerVisible(visible: boolean): void {
     this.showPivotMarker = visible;
     if (this.pivotMarker) this.pivotMarker.visible = visible;
@@ -467,7 +467,7 @@ export class ViewerScene {
       const marker = new THREE.Mesh(
         new THREE.OctahedronGeometry(1, 0),
         new THREE.MeshBasicMaterial({
-          color: 0x7c5cff,
+          color: 0xf5f5f6,
           depthTest: false,
           transparent: true,
           opacity: 0.95,
