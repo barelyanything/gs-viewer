@@ -212,6 +212,7 @@ function main(): void {
     onModelCenterPivot: () => commitModelPreset(true),
     onModelReset: () => commitModelPreset(false),
     onModelFrame: () => frameModel(),
+    onModelAlignGround: () => alignGround(),
   });
 
   // Views tab (presets): capture/rename/delete camera poses, keys 1–9.
@@ -391,6 +392,18 @@ function main(): void {
     hud.toast("Framed the model content (strays ignored)", "info", 4000);
   }
 
+  /** Shift the model so its lowest content point sits on the ground plane (y=0). */
+  function alignGround(): void {
+    if (!viewer.splatMesh) {
+      hud.toast("Drop a splat file first", "info");
+      return;
+    }
+    viewer.alignGround();
+    clampPlayerToScene();
+    syncModelPanel();
+    hud.toast("Aligned the model to the ground", "info", 4000);
+  }
+
   function patchCamera(patch: Partial<CameraSettings>): void {
     applySettings({ ...settings, camera: { ...settings.camera, ...patch } });
   }
@@ -507,6 +520,7 @@ function main(): void {
     },
     setPivotPicking,
     frameModel,
+    alignGround,
     getSceneInfo: () => sceneInfo,
     getPendingConfig: () => pendingConfig,
     setPendingConfig: (c: GsConfig | null) => storePending(c),

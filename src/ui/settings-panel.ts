@@ -61,6 +61,8 @@ export interface SettingsPanelEvents {
   onModelReset: () => void;
   /** Re-fit the camera to the (robust) model content. */
   onModelFrame: () => void;
+  /** Align the model's lowest content point with the ground plane (y=0). */
+  onModelAlignGround: () => void;
 }
 
 function formatNum(v: number): string {
@@ -534,7 +536,12 @@ export class SettingsPanel {
     frame.title = "Fit the camera to the model content (ignores stray splats)";
     frame.addEventListener("click", () => this.events.onModelFrame());
 
-    row.append(pick, center, reset, frame);
+    const align = el("button", "btn ghost");
+    align.textContent = "Align ground";
+    align.title = "Shift the model so its lowest content point sits on the ground plane (y=0)";
+    align.addEventListener("click", () => this.events.onModelAlignGround());
+
+    row.append(pick, center, reset, frame, align);
 
     const note = el("div", "hint");
     note.textContent =

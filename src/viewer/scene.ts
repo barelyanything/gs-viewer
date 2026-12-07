@@ -384,6 +384,22 @@ export class ViewerScene {
     });
   }
 
+  /**
+   * Shift the model straight up/down so its robust content box sits on the
+   * ground plane (lowest point at y=0). The ground itself never moves —
+   * this is the inverse of hand-tuning the Position offset.
+   */
+  alignGround(): ModelTransform {
+    if (!this.splat || !this.contentBoxV) return this.getModelTransform();
+    const box = this.contentBoxInWorld();
+    if (!box) return this.getModelTransform();
+    const t = this.getModelTransform();
+    return this.setModelTransform({
+      ...t,
+      offset: [t.offset[0], t.offset[1] - box.min.y, t.offset[2]],
+    });
+  }
+
   /** Restore the as-loaded state: identity transform, pivot at content center. */
   resetModelTransform(): ModelTransform {
     return this.setModelTransform({
