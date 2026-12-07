@@ -1,11 +1,14 @@
 /**
  * gs-viewer config files: per-scene state (world scale, model transform,
- * camera, spawn, named views, boxes) matched to splat files by content hash.
+ * camera, spawn, named views, boxes) matched to splat files by file size.
  *
  * The file is a plain JSON download named `<splat-basename>.gs.json`
  * (e.g. `house.ply.gs.json`). All coordinates are in **meters** (real-world
  * space = scene units × world.scale), so a config plus its splat file
  * reproduces the same walkable scene in any session.
+ *
+ * Matching is by size only — the file name is never used (it may change),
+ * and a size mismatch is a warning, not a blocker: the config is still applied.
  */
 import { hFovFromLens, lensFromHFov } from "./camera";
 
@@ -13,12 +16,10 @@ export const CONFIG_FORMAT = "gs-viewer-config";
 export const CONFIG_VERSION = 1;
 
 export interface ConfigScene {
-  /** The splat file name the config was saved for. */
+  /** The splat file name the config was saved for (download name + display only — never used for matching). */
   name: string;
-  /** The splat file size in bytes. */
+  /** The splat file size in bytes — the sole matching key. */
   size: number;
-  /** MD5 hex of the splat file, or null if it hadn't finished hashing. */
-  md5: string | null;
 }
 
 export interface ConfigCamera {
@@ -148,10 +149,6 @@ export function parseConfig(text: string): GsConfig {
         ? sceneRaw.name
         : "unknown",
     size: num(sceneRaw.size, 0, "scene.size"),
-    md5:
-      typeof sceneRaw.md5 === "string" && sceneRaw.md5.length >= 8
-        ? sceneRaw.md5.toLowerCase()
-        : null,
   };
 
   // Lens and hFOV are interchangeable views of one setting; accept either,
@@ -312,48 +309,30 @@ export function downloadConfig(config: GsConfig, splatName: string): void {
 
 export type ConfigMatch =
   | { matched: true }
-  | { matched: false; reason: "md5-mismatch" | "name-size-mismatch" | "hash-pending" };
+  | { matched: false; reason: "size-mismatch" };
 
-/** Scene identity as the app knows it (md5 null while the worker is busy). */
+/** Scene identity as the app knows it. */
 export interface SceneIdentity {
   name: string;
   size: number;
-  md5: string | null;
 }
 
 /**
  * Does this config belong to this splat file?
  *
- * - Both sides have an md5 → content must match exactly.
- * - The scene's md5 is still hashing → "hash-pending" (retry when it lands;
- *   never guess on name alone while a hash could still disprove the match).
- * - The config has no md5 (saved before hashing finished, or hand-edited)
- *   → name+size is the fallback; a match there is accepted, a mismatch not.
+ * Matched by exact file size only — the file name may change, so it is
+ * never used. A mismatch is a warning, not a blocker: the config is still
+ * applied (the caller surfaces a toast).
  */
 export function configMatchesScene(
   config: GsConfig,
   scene: SceneIdentity,
 ): ConfigMatch {
-  const { md5, name, size } = config.scene;
-  if (md5) {
-    if (scene.md5) {
-      return md5 === scene.md5.toLowerCase()
-        ? { matched: true }
-        : { matched: false, reason: "md5-mismatch" };
-    }
-    return { matched: false, reason: "hash-pending" };
+  const configSize = config.scene.size;
+  if (configSize > 0 && configSize === scene.size) {
+    return { matched: true };
   }
-  const sameIdentity =
-    name.toLowerCase() === scene.name.toLowerCase() &&
-    (size === 0 || size === scene.size);
-  return sameIdentity
-    ? { matched: true }
-    : { matched: false, reason: "name-size-mismatch" };
-}
-
-/** Short display form of an md5: `ab12cd34…` (first 8 hex chars). */
-export function shortMd5(md5: string | null): string {
-  return md5 ? `${md5.slice(0, 8)}…` : "unknown";
+  return { matched: false, reason: "size-mismatch" };
 }
 
 function clampNum(v: number, min: number, max: number): number {

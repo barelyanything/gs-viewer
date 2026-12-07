@@ -15,7 +15,8 @@ file and walk or fly through it. Built with Vite + TypeScript + [three.js](https
 - **Box editor** — walls/floors as solid colliders (Tab to edit), sample box set, collision solver.
 - **Camera presets** — named views + spawn, animated transitions, keys 1–9.
 - **Per-scene config files** — save/restore the whole setup (world scale, model transform, boxes,
-  views, spawn) as a `.gs.json` file matched to the splat by md5.
+  views, spawn) as a `.gs.json` file matched to the splat by exact file size (a size mismatch
+  warns but still applies).
 
 ## Run
 

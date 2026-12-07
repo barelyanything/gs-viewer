@@ -19,7 +19,7 @@ export class Hud {
   private readonly statusCount: HTMLElement;
   private readonly statusFps: HTMLElement;
   private readonly statusMode: HTMLElement;
-  private readonly statusHash: HTMLElement;
+  private readonly statusSize: HTMLElement;
   private readonly emptyCard: HTMLElement;
   private readonly resume: HTMLElement;
   private readonly hints: HTMLElement;
@@ -54,7 +54,7 @@ export class Hud {
     this.statusFps = this.statusRow("fps");
     this.statusMode = this.statusRow("mode");
     this.statusMode.classList.add("mode");
-    this.statusHash = this.statusRow("md5");
+    this.statusSize = this.statusRow("size");
 
     this.emptyCard = el("div");
     this.emptyCard.id = "empty-card";
@@ -141,10 +141,11 @@ export class Hud {
     this.status.classList.toggle("on", status !== null);
     this.emptyCard.classList.toggle("on", status === null);
     this.resume.classList.remove("on");
-    this.statusHash.textContent = "";
+    this.statusSize.textContent = "";
     if (!status) return;
     this.statusFile.textContent = status.name;
     this.statusCount.textContent = formatCount(status.splatCount);
+    this.statusSize.textContent = formatBytes(status.size);
   }
 
   setLocked(locked: boolean): void {
@@ -159,24 +160,6 @@ export class Hud {
 
   setMode(mode: MoveMode | "edit"): void {
     this.statusMode.textContent = mode.toUpperCase();
-  }
-
-  /**
-   * Content-hash state for the loaded file: `fraction` while the worker is
-   * hashing, the md5 prefix once done, blank otherwise (also reset when the
-   * file changes).
-   */
-  setHash(md5: string | null, fraction: number | null): void {
-    if (!this.hasFile) {
-      this.statusHash.textContent = "";
-      return;
-    }
-    this.statusHash.textContent =
-      md5 !== null
-        ? md5.slice(0, 8)
-        : fraction !== null
-          ? `${Math.round(fraction * 100)}%`
-          : "";
   }
 
   /** Swap the hints strip for the editor's gesture map in edit mode. */
@@ -251,6 +234,13 @@ function el(tag: string, className = ""): HTMLElement {
   const node = document.createElement(tag);
   if (className) node.className = className;
   return node;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  if (bytes >= 1e3) return `${(bytes / 1e3).toFixed(1)} KB`;
+  return `${bytes} B`;
 }
 
 function formatCount(n: number): string {

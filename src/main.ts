@@ -29,7 +29,6 @@ import {
   configMatchesScene,
   downloadConfig,
   parseConfig,
-  shortMd5,
   type ConfigBox,
   type ConfigCamera,
   type ConfigModel,
@@ -37,7 +36,6 @@ import {
   type GsConfig,
   type SceneIdentity,
 } from "./viewer/config";
-import { hashFile } from "./hash/file-hash";
 import { Hud } from "./ui/hud";
 import {
   SettingsPanel,
@@ -51,6 +49,14 @@ function formatCount(n: number): string {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
   return `${n}`;
+}
+
+/** Human-readable byte count for file-size matching messages. */
+function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  if (bytes >= 1e3) return `${(bytes / 1e3).toFixed(1)} KB`;
+  return `${bytes} B`;
 }
 
 /** App settings (meters) → controller settings (scene units via scale). */
@@ -510,7 +516,6 @@ function main(): void {
       buildConfig,
       downloadConfig,
       configFileName,
-      shortMd5,
     },
   };
 
@@ -524,8 +529,6 @@ function main(): void {
   let sceneInfo: SceneIdentity | null = null;
   /** A config stored before its file arrived (memory + sessionStorage). */
   let pendingConfig: GsConfig | null = null;
-  /** In-flight hash token — stale results are ignored after a re-drop. */
-  let hashToken = 0;
 
   function storePending(config: GsConfig | null): void {
     pendingConfig = config;
@@ -592,26 +595,22 @@ function main(): void {
       applyConfig(config);
       storePending(null);
       hud.toast(`Applied saved config for ${config.scene.name}`, "ok", 5000);
-    } else if (match.reason === "hash-pending") {
-      storePending(config);
-      hud.toast(
-        `Waiting for ${sceneInfo.name} to finish hashing…`,
-        "info",
-      );
     } else {
-      // Mismatch: keep the pending config in case a matching file arrives.
-      storePending(config);
-      const detail =
-        match.reason === "md5-mismatch"
-          ? `md5 ${shortMd5(config.scene.md5)} ≠ the loaded file`
-          : `saved for "${config.scene.name}", but ${sceneInfo.name} is loaded`;
-      hud.toast(`Config not applied — ${detail}`, "error", 6000);
+      // Size mismatch: the config may belong to a different scene, but we
+      // still apply it — just warn first.
+      applyConfig(config);
+      storePending(null);
+      hud.toast(
+        `Saved for ${formatBytes(config.scene.size)} (${config.scene.name}), but ${formatBytes(sceneInfo.size)} is loaded — applied anyway`,
+        "info",
+        6000,
+      );
     }
   }
 
-  /** Re-check a stored config once the scene's md5 lands. */
+  /** Re-check a stored config once the scene is loaded. */
   function tryApplyPending(): void {
-    if (!pendingConfig || !sceneInfo || !sceneInfo.md5) return;
+    if (!pendingConfig || !sceneInfo) return;
     const match = configMatchesScene(pendingConfig, sceneInfo);
     if (match.matched) {
       applyConfig(pendingConfig);
@@ -621,11 +620,13 @@ function main(): void {
         "ok",
         5000,
       );
-    } else if (match.reason !== "hash-pending") {
+    } else {
+      applyConfig(pendingConfig);
+      storePending(null);
       hud.toast(
-        `Stored config is for ${pendingConfig.scene.name} — doesn't match ${sceneInfo.name}`,
+        `Saved for ${formatBytes(pendingConfig.scene.size)} (${pendingConfig.scene.name}), but ${formatBytes(sceneInfo.size)} is loaded — applied anyway`,
         "info",
-        5000,
+        6000,
       );
     }
   }
@@ -831,7 +832,6 @@ function main(): void {
       scene: {
         name: sceneInfo.name,
         size: sceneInfo.size,
-        md5: sceneInfo.md5,
       },
       world: { scale: settings.world.scale },
       model,
@@ -873,7 +873,7 @@ function main(): void {
       syncModelPanel();
       clampPlayerToScene();
 
-      sceneInfo = { name: info.fileName, size: file.size, md5: null };
+      sceneInfo = { name: info.fileName, size: file.size };
       hud.setFile({
         name: info.fileName,
         size: info.fileSize,
@@ -885,23 +885,8 @@ function main(): void {
         "ok",
       );
 
-      // Hash the file in the background (worker) for config matching.
-      const token = ++hashToken;
-      hud.setHash(null, 0);
-      void hashFile(file, (fraction) => {
-        if (token === hashToken) hud.setHash(null, fraction);
-      })
-        .then((md5) => {
-          if (token !== hashToken || !sceneInfo) return;
-          sceneInfo.md5 = md5;
-          hud.setHash(md5, null);
-          tryApplyPending();
-        })
-        .catch((err) => {
-          if (token !== hashToken) return;
-          console.error(err);
-          hud.toast("Couldn't hash the file (md5 unavailable)", "error", 6000);
-        });
+      // Apply a config that arrived before this file (same-time drop works).
+      tryApplyPending();
     } catch (err) {
       console.error(err);
       const message = err instanceof Error ? err.message : String(err);
