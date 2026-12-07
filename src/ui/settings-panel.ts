@@ -148,7 +148,7 @@ export class SettingsPanel {
 
     const tabs = el("div", "tabs");
     const tabCamera = el("button", "tab on");
-    tabCamera.textContent = "Camera";
+    tabCamera.textContent = "Avatar";
     const tabWorld = el("button", "tab");
     tabWorld.textContent = "World";
     const tabModel = el("button", "tab");
@@ -166,8 +166,11 @@ export class SettingsPanel {
 
     this.bodyCamera = el("div", "body on");
     this.bodyCamera.append(
+      this.sectionLabel("Camera"),
       this.fovPair(),
       this.lensPresets(),
+      this.sensitivity(),
+      this.sectionLabel("Body"),
       this.twoUp(
         this.eyedField(),
         this.crouchField(),
@@ -177,7 +180,6 @@ export class SettingsPanel {
         this.sprintField(),
       ),
       this.jumpField(),
-      this.sensitivity(),
     );
 
     this.bodyWorld = el("div", "body");
@@ -186,7 +188,6 @@ export class SettingsPanel {
       this.calibration(),
       this.flipField(),
       this.renderScaleField(),
-      this.gridField(),
     );
 
     this.bodyModel = el("div", "body");
@@ -218,6 +219,7 @@ export class SettingsPanel {
         "Uniform multiplier about the pivot.",
       ),
       this.markerField(),
+      this.gridField(),
     );
 
     this.bodyBoxes = el("div", "body");
@@ -259,7 +261,7 @@ export class SettingsPanel {
     for (const button of this.panel.querySelectorAll<HTMLButtonElement>(".tab")) {
       const name =
         tab === "camera"
-          ? "Camera"
+          ? "Avatar"
           : tab === "world"
             ? "World"
             : tab === "model"
@@ -425,6 +427,14 @@ export class SettingsPanel {
       row.append(button);
     }
     return row;
+  }
+
+  /** A small section heading inside a body. */
+  private sectionLabel(text: string): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "section-label";
+    el.textContent = text;
+    return el;
   }
 
   private twoUp(a: HTMLElement, b: HTMLElement): HTMLElement {
@@ -642,7 +652,7 @@ export class SettingsPanel {
     return row;
   }
 
-  /** "Show ground grid" checkbox (World tab). */
+  /** "Show ground grid" checkbox (Model tab). */
   private gridField(): HTMLElement {
     const row = el("div", "check");
     const input = document.createElement("input");
