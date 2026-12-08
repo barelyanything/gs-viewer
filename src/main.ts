@@ -131,7 +131,7 @@ function main(): void {
   editor.onBoxesChanged = () => panel.setBoxCount(boxManager.count);
   editor.onFirstPlace = () =>
     hud.toast(
-      "Placed — drag to move · R rotate · G scale · Del delete · dblclick kind",
+      "Placed — hover + Select to move it · R rotate · Del delete · dblclick kind",
       "info",
       6000,
     );
@@ -150,7 +150,7 @@ function main(): void {
     void loadSplat(file);
   };
 
-  // H hides the hints strip; B/C/G manage the sample box set.
+  // H hides the hints strip; C/G manage the boxes.
   const onKeyH = (e: KeyboardEvent): void => {
     if (e.code === "KeyH") hud.hideHints();
   };
@@ -158,11 +158,7 @@ function main(): void {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       return;
     }
-    // B/G are editor gestures (R/G) while editing — don't double-handle.
-    if ((e.code === "KeyB" || e.code === "KeyG") && editor.active) return;
-    if (e.code === "KeyB") {
-      addSampleBoxes();
-    } else if (e.code === "KeyC") {
+    if (e.code === "KeyC") {
       boxManager.clear();
       editor.select(null);
       panel.setBoxCount(0);
@@ -181,7 +177,16 @@ function main(): void {
     onCamera: (patch) => patchCamera(patch),
     onWorld: (patch) => patchWorld(patch),
     onBoxes: (patch) => patchBoxes(patch),
-    onAddSampleBoxes: () => addSampleBoxes(),
+    onAddBox: () => editor.addBox(),
+    onSelectBox: () => editor.selectHovered(),
+    onBoxAction: (action) => {
+      if (action === "delete") editor.deleteSelected();
+      else if (action === "toggle-kind") editor.toggleKind();
+      else if (action === "wider") editor.wider();
+      else if (action === "deeper") editor.deeper();
+      else if (action === "taller") editor.taller();
+      else if (action === "rotate") editor.rotate();
+    },
     onClearBoxes: () => {
       boxManager.clear();
       editor.select(null);
@@ -416,43 +421,6 @@ function main(): void {
     applySettings({ ...settings, boxes: { ...settings.boxes, ...patch } });
   }
 
-  /**
-   * A wall/floor set sized for the test room (scripts/gen-test-ply.mjs):
-   * colliders for the table + crates, plus deliberate test shapes — a 10 cm
-   * step-up pad, a 0.4 m jump-on crate, a crouch-under beam and a partition.
-   * Sized in meters, converted to scene units via the world scale.
-   */
-  function addSampleBoxes(): void {
-    const bbox = viewer.boundingBox;
-    if (!bbox) {
-      hud.toast("Drop a splat file first — the sample set follows its floor", "info");
-      return;
-    }
-    boxManager.clear();
-    const u = 1 / settings.world.scale; // scene units per meter
-    const cx = (bbox.min.x + bbox.max.x) / 2;
-    const cz = (bbox.min.z + bbox.max.z) / 2;
-    const g = viewer.groundY;
-    const at = (x: number, y: number, z: number) =>
-      new THREE.Vector3(cx + x * u, g + y * u, cz + z * u);
-    const sz = (x: number, y: number, z: number) =>
-      new THREE.Vector3(x * u, y * u, z * u);
-
-    boxManager.add({ pos: at(1.5, 0.375, -1), size: sz(1.6, 0.75, 0.8), rotY: 0, kind: "wall" }); // table
-    boxManager.add({ pos: at(-2.5, 0.2, 1.5), size: sz(0.4, 0.4, 0.4), rotY: 0, kind: "wall" }); // crate
-    boxManager.add({ pos: at(-3.6, 0.2, 1.5), size: sz(0.4, 0.4, 0.4), rotY: 0, kind: "wall" }); // crate
-    boxManager.add({ pos: at(-2.5, 1.0, 1.5), size: sz(0.4, 0.4, 0.4), rotY: 0, kind: "wall" }); // floating crate
-    boxManager.add({ pos: at(0.5, 0.05, 2.2), size: sz(3, 0.1, 2), rotY: 0, kind: "floor" }); // step-up pad
-    boxManager.add({ pos: at(3.2, 0.2, 2.2), size: sz(0.8, 0.4, 0.8), rotY: 0, kind: "floor" }); // jump-on crate
-    boxManager.add({ pos: at(0, 1.15, -2.5), size: sz(3, 0.3, 0.3), rotY: 0, kind: "wall" }); // crouch-under beam
-    boxManager.add({ pos: at(4.7, 1, -2.5), size: sz(0.2, 2, 3), rotY: 0, kind: "wall" }); // partition
-    panel.setBoxCount(boxManager.count);
-    hud.toast(
-      `Added ${boxManager.count} sample boxes (C clears, G ghosts)`,
-      "ok",
-    );
-  }
-
   /** Apply a full settings state to every system, then persist. */
   function applySettings(next: AppSettings): void {
     const prev = settings;
@@ -505,7 +473,6 @@ function main(): void {
     editor,
     boxes: boxManager,
     presets,
-    addSampleBoxes,
     applySettings,
     getSettings: () => settings,
     saveConfig,

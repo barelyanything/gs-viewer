@@ -41,12 +41,16 @@ export interface SettingsPanelEvents {
   onCamera: (patch: Partial<CameraSettings>) => void;
   onWorld: (patch: Partial<WorldSettings>) => void;
   onBoxes: (patch: Partial<BoxSettings>) => void;
-  /** Adds the sample wall/floor set for the loaded scene. */
-  onAddSampleBoxes: () => void;
-  /** Removes all boxes. */
-  onClearBoxes: () => void;
+  /** Spawns a 50 cm cube on the ground in front of the player. */
+  onAddBox: () => void;
   /** Toggle the box editor (same as Tab). */
   onToggleEdit?: () => void;
+  /** Select/deselect the box under the cursor. */
+  onSelectBox: () => void;
+  /** Resize/rotate/delete the selected box. */
+  onBoxAction: (action: "wider" | "deeper" | "taller" | "rotate" | "delete" | "toggle-kind") => void;
+  /** Removes all boxes. */
+  onClearBoxes: () => void;
   /** Starts the two-point measure flow (main begins the measure tool). */
   onCalibrate: () => void;
   onCalibrationApply: (realMeters: number) => void;
@@ -711,23 +715,59 @@ export class SettingsPanel {
   }
 
   private boxButtons(): HTMLElement {
-    const row = el("div", "btnrow");
-    const add = el("button", "btn");
-    add.textContent = "Add sample set";
-    add.addEventListener("click", () => this.events.onAddSampleBoxes());
-    const clear = el("button", "btn ghost");
-    clear.textContent = "Clear all";
-    clear.addEventListener("click", () => this.events.onClearBoxes());
+    const wrap = el("div", "boxtools");
+
+    const row1 = el("div", "btnrow");
     const edit = el("button", "btn ghost");
     edit.textContent = "Edit boxes (Tab)";
     edit.addEventListener("click", () => this.events.onToggleEdit?.());
-    row.append(add, clear, edit);
+    const add = el("button", "btn");
+    add.textContent = "Add box";
+    add.title = "Spawn a 50 cm cube on the ground in front of you";
+    add.addEventListener("click", () => this.events.onAddBox());
+    row1.append(edit, add);
+
+    const row2 = el("div", "btnrow");
+    const select = el("button", "btn ghost");
+    select.textContent = "Select";
+    select.title = "Select the box under the cursor (or deselect)";
+    select.addEventListener("click", () => this.events.onSelectBox());
+    const rotate = el("button", "btn ghost");
+    rotate.textContent = "Rotate";
+    rotate.title = "Rotate the selected box by 15°";
+    rotate.addEventListener("click", () => this.events.onBoxAction("rotate"));
+    const toggle = el("button", "btn ghost");
+    toggle.textContent = "Wall ↔ floor";
+    toggle.title = "Toggle the selected box between wall and floor";
+    toggle.addEventListener("click", () => this.events.onBoxAction("toggle-kind"));
+    row2.append(select, rotate, toggle);
+
+    const row3 = el("div", "btnrow");
+    const wider = el("button", "btn ghost");
+    wider.textContent = "Wider";
+    wider.addEventListener("click", () => this.events.onBoxAction("wider"));
+    const deeper = el("button", "btn ghost");
+    deeper.textContent = "Deeper";
+    deeper.addEventListener("click", () => this.events.onBoxAction("deeper"));
+    const taller = el("button", "btn ghost");
+    taller.textContent = "Taller";
+    taller.addEventListener("click", () => this.events.onBoxAction("taller"));
+    row3.append(wider, deeper, taller);
+
+    const row4 = el("div", "btnrow");
+    const del = el("button", "btn ghost");
+    del.textContent = "Delete";
+    del.addEventListener("click", () => this.events.onBoxAction("delete"));
+    const clear = el("button", "btn ghost");
+    clear.textContent = "Clear all";
+    clear.addEventListener("click", () => this.events.onClearBoxes());
+    row4.append(del, clear);
+
     const note = el("div", "hint");
     note.textContent =
-      "Green = walkable floor · red = solid wall. Keys: B add · C clear · G ghosts · Tab editor.";
+      "Hover a box, then Select — move the mouse to slide it (it never leaves the ground). Keys: Enter select · R rotate · Del delete · Esc deselect/exit · Tab exit.";
     this.boxCount = el("span", "boxcount");
-    const wrap = el("div", "boxtools");
-    wrap.append(row, note, this.boxCount);
+    wrap.append(row1, row2, row3, row4, note, this.boxCount);
     return wrap;
   }
 

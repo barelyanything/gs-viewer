@@ -109,6 +109,8 @@ export class BoxManager {
   private editMode = false;
   /** Id of the editor-selected box, or null. */
   selectedId: number | null = null;
+  /** Id of the box under the cursor in edit mode (hover highlight), or null. */
+  private hoveredId: number | null = null;
 
   /** Scratch temps for pick() — allocated once. */
   private readonly pickO = new THREE.Vector3();
@@ -198,6 +200,14 @@ export class BoxManager {
     if (id !== null && !this.get(id)) id = null;
     if (id === this.selectedId) return;
     this.selectedId = id;
+    this.refreshVisibility();
+  }
+
+  /** Hover highlight in edit mode (no selection change). */
+  setHover(id: number | null): void {
+    if (id !== null && !this.get(id)) id = null;
+    if (id === this.hoveredId) return;
+    this.hoveredId = id;
     this.refreshVisibility();
   }
 
@@ -303,12 +313,13 @@ export class BoxManager {
     for (const [id, visual] of this.visuals) {
       const visible = this.editMode || this.ghostEnabled;
       const selected = this.editMode && id === this.selectedId;
+      const hovered = this.editMode && id === this.hoveredId;
       visual.setVisible(visible);
       if (visible) {
         visual.setOpacity(
-          this.editMode ? (selected ? SELECTED_OPACITY : SOLID_OPACITY) : GHOST_OPACITY,
+          this.editMode ? (selected ? SELECTED_OPACITY : hovered ? 0.52 : SOLID_OPACITY) : GHOST_OPACITY,
         );
-        visual.setEdgeOpacity(selected ? 1 : 0.9);
+        visual.setEdgeOpacity(selected ? 1 : hovered ? 0.95 : 0.9);
       } else {
         visual.setEdgeOpacity(0);
       }

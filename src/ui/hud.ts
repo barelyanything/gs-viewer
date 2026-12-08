@@ -86,7 +86,7 @@ export class Hud {
     this.hints = el("div");
     this.hints.id = "hints";
     this.hints.innerHTML =
-      "<b>WASD</b> move toward aim · <b>F</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>B</b> sample boxes · <b>G</b> ghosts · <b>H</b> hide";
+      "<b>WASD</b> move toward aim · <b>F</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>C</b> clear boxes · <b>G</b> ghosts · <b>H</b> hide";
 
     this.progress = el("div");
     this.progress.id = "progress";
@@ -178,8 +178,8 @@ export class Hud {
     if (on) {
       if (this.savedHints === null) this.savedHints = this.hints.innerHTML;
       this.hints.innerHTML =
-        "<b>drag</b> move box · <b>R</b> rotate · <b>G</b>/right-drag scale · " +
-        "<b>dblclick</b> wall↔floor · <b>Del</b> delete · <b>Esc</b> deselect/exit · <b>Tab</b> exit";
+        "<b>hover + Select</b> to move a box · <b>Enter</b> select · <b>R</b> rotate · " +
+        "<b>Del</b> delete · <b>dblclick</b> wall↔floor · <b>Esc</b> deselect · <b>Tab</b> exit";
     } else if (this.savedHints !== null) {
       this.hints.innerHTML = this.savedHints;
       this.savedHints = null;
