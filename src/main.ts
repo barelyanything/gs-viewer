@@ -103,10 +103,10 @@ function main(): void {
 
   const controls = new FpsController(viewer.camera, canvas);
   const boxManager = new BoxManager(viewer.scene);
-  boxManager.setGhosts(settings.boxes.showGhosts);
+  boxManager.setShowBoxes(settings.boxes.showBoxes);
   controls.solver = new BoxCollisionSolver(
     () => viewer.groundY,
-    () => boxManager.boxes,
+    () => boxManager.boxes.filter((b) => b.id !== editor.carried),
   );
   controls.onLockChange = (locked) => hud.setLocked(locked);
   controls.onModeChange = (mode) => {
@@ -164,7 +164,7 @@ function main(): void {
       panel.setBoxCount(0);
       hud.toast("Boxes cleared", "info");
     } else if (e.code === "KeyG") {
-      patchBoxes({ showGhosts: !settings.boxes.showGhosts });
+      patchBoxes({ showBoxes: !settings.boxes.showBoxes });
     }
   };
   window.addEventListener("keydown", onKeyH);
@@ -178,16 +178,6 @@ function main(): void {
     onWorld: (patch) => patchWorld(patch),
     onBoxes: (patch) => patchBoxes(patch),
     onAddBox: () => editor.addBox(),
-    onSelectBox: () => editor.interact(),
-    onBoxAction: (action) => {
-      if (action === "delete") editor.deleteSelected();
-      else if (action === "toggle-kind") editor.toggleKind();
-      else if (action === "wider") editor.wider();
-      else if (action === "narrower") editor.narrower();
-      else if (action === "taller") editor.taller();
-      else if (action === "shorter") editor.shorter();
-      else if (action === "rotate") editor.rotate();
-    },
     onClearBoxes: () => {
       boxManager.clear();
       editor.select(null);
@@ -432,7 +422,7 @@ function main(): void {
     viewer.setRenderScale(next.world.renderScale);
     viewer.setGridVisible(next.world.showGrid);
     viewer.setPivotMarkerVisible(next.world.showPivotMarker);
-    boxManager.setGhosts(next.boxes.showGhosts);
+    boxManager.setShowBoxes(next.boxes.showBoxes);
     if (next.world.flip !== prev.world.flip) {
       viewer.setFlip(next.world.flip);
       mirrorPlayerForFlip();
@@ -895,6 +885,7 @@ function main(): void {
     last = time;
     if (camTransition) stepCamTransition(time);
     controls.update(dt);
+    editor.update();
     viewer.render();
     hud.tickFps(dt);
   });

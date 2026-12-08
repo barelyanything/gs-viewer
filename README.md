@@ -39,14 +39,14 @@ npm run preview    # serve the production build
 | Shift | Sprint |
 | Ctrl | Crouch (walk) |
 | Space | Jump (walk) |
-| B | Insert a box |
-| F | Select/interact with the box in the crosshair |
+| B | Insert a box (at the crosshair) |
+| F | Pick up / drop the box in the crosshair (rides with you) |
 | I / O | Taller / shorter |
 | K / L | Wider / narrower |
 | , / . | Rotate box CCW / CW |
-| Del | Delete selected box |
-| C / G | Clear boxes / ghosts |
-| Tab | Box editor (free-cursor mouse editing) |
+| Del | Delete the carried/selected box |
+| C / G | Clear boxes / show collision boxes |
+| Tab | Free-cursor box editor |
 | 1–9 | Jump to named view |
 | Esc | Release pointer / deselect / exit editor |
 

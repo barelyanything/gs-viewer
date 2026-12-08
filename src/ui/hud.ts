@@ -86,7 +86,7 @@ export class Hud {
     this.hints = el("div");
     this.hints.id = "hints";
     this.hints.innerHTML =
-      "<b>WASD</b> move · <b>P</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>B</b> box · <b>F</b> select/interact · <b>C</b> clear boxes · <b>G</b> ghosts · <b>H</b> hide";
+      "<b>WASD</b> move · <b>P</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>B</b> box · <b>F</b> pick up/drop · <b>C</b> clear · <b>G</b> boxes · <b>H</b> hide";
 
     this.progress = el("div");
     this.progress.id = "progress";

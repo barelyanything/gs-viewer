@@ -32,8 +32,8 @@ export interface WorldSettings {
 }
 
 export interface BoxSettings {
-  /** Render faint box ghosts in normal (non-edit) view. */
-  showGhosts: boolean;
+  /** Always show the collision boxes through the model (editing). */
+  showBoxes: boolean;
 }
 
 export interface AppSettings {
@@ -61,7 +61,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     showPivotMarker: true,
   },
   boxes: {
-    showGhosts: false,
+    showBoxes: false,
   },
 };
 
@@ -79,7 +79,12 @@ export function loadSettings(): AppSettings {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     Object.assign(merged.camera, parsed.camera ?? {});
     Object.assign(merged.world, parsed.world ?? {});
-    Object.assign(merged.boxes, parsed.boxes ?? {});
+    const boxes = parsed.boxes;
+    // Older settings saved "showGhosts" — carry it over.
+    const legacyGhosts = (boxes as { showGhosts?: boolean } | undefined)?.showGhosts;
+    Object.assign(merged.boxes, {
+      showBoxes: boxes?.showBoxes ?? legacyGhosts ?? false,
+    });
   } catch {
     // Corrupt storage — fall back to defaults.
   }

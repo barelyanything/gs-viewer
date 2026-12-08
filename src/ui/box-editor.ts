@@ -47,6 +47,8 @@ export class BoxEditor {
   private placedInSession = false;
   /** Last ground-plane point the selected box was dragged to (delta source). */
   private lastGround: THREE.Vector3 | null = null;
+  /** Id of the box carried with the player (rides in front of them), or null. */
+  private carriedId: number | null = null;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly viewer: ViewerScene;
@@ -96,6 +98,11 @@ export class BoxEditor {
     return this.selectedId !== null;
   }
 
+  /** Id of the box carried with the player, or null. */
+  get carried(): number | null {
+    return this.carriedId;
+  }
+
   toggle(): void {
     if (this.active) this.exit();
     else this.enter();
@@ -118,6 +125,7 @@ export class BoxEditor {
   exit(): void {
     if (!this.active) return;
     this.active = false;
+    this.drop();
     this.select(null);
     this.setHover(null);
     this.controls.unlockedLook = false;
@@ -153,6 +161,7 @@ export class BoxEditor {
 
   /** Spawn a standardized 50 cm cube on the ground at the crosshair. */
   addBox(): void {
+    this.drop();
     const u = 1 / this.metersPerUnit();
     const size = SPAWN_SIZE_M * u;
     const pt = this.crosshairGroundPoint();
@@ -221,6 +230,7 @@ export class BoxEditor {
   deleteSelected(): void {
     const box = this.selected;
     if (!box) return;
+    if (this.carriedId === box.id) this.carriedId = null;
     this.select(null);
     this.boxes.remove(box.id);
     this.onBoxesChanged?.();
@@ -234,15 +244,55 @@ export class BoxEditor {
   }
 
   /**
-   * Interact with the box under the crosshair (F): select it, or deselect
-   * it if it is already selected. No pick = nothing happens. Works in any
-   * mode — walk/fly included.
+   * Interact with the box under the crosshair (F):
+   *   - edit mode: select/deselect the box under the cursor.
+   *   - walk/fly: pick up the box (it rides in front of the player), or drop it.
    */
   interact(): void {
-    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.viewer.camera);
-    const pick = this.boxes.pick(this.raycaster.ray);
+    if (this.active) {
+      this.selectHovered();
+      return;
+    }
+    if (this.carriedId !== null) {
+      this.drop();
+      return;
+    }
+    const pick = this.pickAtCrosshair();
     if (!pick) return;
-    this.select(pick.box.id === this.selectedId ? null : pick.box.id);
+    this.pickUp(pick.box.id);
+  }
+
+  /** Pick up the box in the crosshair — it rides in front of the player. */
+  private pickUp(id: number): void {
+    this.carriedId = id;
+    this.select(id);
+  }
+
+  /** Drop the carried box (it stays where it is). */
+  drop(): void {
+    this.carriedId = null;
+  }
+
+  /** Raycast the box under the crosshair. */
+  private pickAtCrosshair(): { box: BoxCollider; point: THREE.Vector3; normal: THREE.Vector3 } | null {
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.viewer.camera);
+    return this.boxes.pick(this.raycaster.ray);
+  }
+
+  /** Per-frame update — the carried box rides in front of the player. */
+  update(): void {
+    if (this.carriedId === null) return;
+    const box = this.boxes.get(this.carriedId);
+    if (!box) {
+      this.carriedId = null;
+      return;
+    }
+    const u = 1 / this.metersPerUnit();
+    const dist = 1.5 * u;
+    box.pos.x = this.controls.position.x - Math.sin(this.controls.yaw) * dist;
+    box.pos.z = this.controls.position.z - Math.cos(this.controls.yaw) * dist;
+    box.pos.y = box.size.y * 0.5;
+    this.boxes.syncVisual(box);
   }
 
   private resizeAxis(axis: number, delta: number): void {

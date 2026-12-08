@@ -48,18 +48,22 @@ class BoxVisual {
         transparent: true,
         opacity: GHOST_OPACITY,
         depthWrite: false,
+        depthTest: false,
         side: THREE.DoubleSide,
       }),
     );
     this.edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
-      new THREE.LineBasicMaterial({ color: WALL_COLOR, transparent: true, opacity: 0.9 }),
+      new THREE.LineBasicMaterial({ color: WALL_COLOR, transparent: true, opacity: 0.9, depthTest: false }),
     );
+    this.mesh.renderOrder = 998;
+    this.edges.renderOrder = 999;
     this.group.add(this.mesh, this.edges);
   }
 
   sync(box: BoxCollider): void {
     this.mesh.scale.copy(box.size);
+    this.edges.scale.copy(box.size);
     this.group.position.copy(box.pos);
     this.group.rotation.set(0, box.rotY, 0);
     const color = box.kind === "floor" ? FLOOR_COLOR : WALL_COLOR;
@@ -100,12 +104,12 @@ export class BoxManager {
   /** Live colliders — the solver reads this array every substep. */
   readonly boxes: BoxCollider[] = [];
 
-  /** Visuals only show in edit mode / when ghosts are enabled. */
+  /** Visuals only show when the toggle is on / in edit mode / selected. */
   readonly group = new THREE.Group();
 
   private visuals = new Map<number, BoxVisual>();
   private nextId = 1;
-  private ghostEnabled = false;
+  private showBoxes = false;
   private editMode = false;
   /** Id of the editor-selected box, or null. */
   selectedId: number | null = null;
@@ -126,17 +130,17 @@ export class BoxManager {
   }
 
   /**
-   * Boxes are hidden in normal view (per product decision). `ghosts`
-   * re-enables faint translucent rendering in normal mode; edit mode
-   * (phase 4) always renders them more solidly.
+   * Boxes are hidden in normal view by default; `showBoxes` renders them
+   * through the model so they can be edited. Edit mode + a selection
+   * always render them solidly.
    */
-  setGhosts(enabled: boolean): void {
-    this.ghostEnabled = enabled;
+  setShowBoxes(enabled: boolean): void {
+    this.showBoxes = enabled;
     this.refreshVisibility();
   }
 
-  get ghostsEnabled(): boolean {
-    return this.ghostEnabled;
+  get showBoxesEnabled(): boolean {
+    return this.showBoxes;
   }
 
   setEditMode(on: boolean): void {
@@ -312,7 +316,7 @@ export class BoxManager {
   private refreshVisibility(): void {
     for (const [id, visual] of this.visuals) {
       const selected = id === this.selectedId;
-      const visible = this.editMode || this.ghostEnabled || selected;
+      const visible = this.editMode || this.showBoxes || selected;
       const hovered = this.editMode && id === this.hoveredId && !selected;
       visual.setVisible(visible);
       if (visible) {

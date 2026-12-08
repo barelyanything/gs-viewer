@@ -41,14 +41,10 @@ export interface SettingsPanelEvents {
   onCamera: (patch: Partial<CameraSettings>) => void;
   onWorld: (patch: Partial<WorldSettings>) => void;
   onBoxes: (patch: Partial<BoxSettings>) => void;
-  /** Spawns a 50 cm cube on the ground in front of the player. */
+  /** Spawns a 50 cm cube on the ground at the crosshair. */
   onAddBox: () => void;
   /** Toggle the box editor (same as Tab). */
   onToggleEdit?: () => void;
-  /** Select/deselect the box under the cursor. */
-  onSelectBox: () => void;
-  /** Resize/rotate/delete the selected box. */
-  onBoxAction: (action: "wider" | "narrower" | "taller" | "shorter" | "rotate" | "delete" | "toggle-kind") => void;
   /** Removes all boxes. */
   onClearBoxes: () => void;
   /** Starts the two-point measure flow (main begins the measure tool). */
@@ -303,7 +299,7 @@ export class SettingsPanel {
     this.flipInput.checked = world.flip;
     this.gridInput.checked = world.showGrid;
     this.markerInput.checked = world.showPivotMarker;
-    this.ghostInput.checked = boxes.showGhosts;
+    this.ghostInput.checked = boxes.showBoxes;
     this.boxCount.textContent = String(boxCount);
   }
 
@@ -705,11 +701,11 @@ export class SettingsPanel {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.addEventListener("change", () => {
-      this.events.onBoxes({ showGhosts: input.checked });
+      this.events.onBoxes({ showBoxes: input.checked });
     });
     this.ghostInput = input;
     const text = document.createElement("label");
-    text.textContent = "Show collider ghosts in normal view";
+    text.textContent = "Show collision boxes (through the model)";
     row.append(input, text);
     return row;
   }
@@ -727,50 +723,11 @@ export class SettingsPanel {
     add.addEventListener("click", () => this.events.onAddBox());
     row1.append(edit, add);
 
-    const row2 = el("div", "btnrow");
-    const select = el("button", "btn ghost");
-    select.textContent = "Select";
-    select.title = "Select the box under the cursor (or deselect) — same as F";
-    select.addEventListener("click", () => this.events.onSelectBox());
-    const rotate = el("button", "btn ghost");
-    rotate.textContent = "Rotate";
-    rotate.title = "Rotate the selected box by 15°";
-    rotate.addEventListener("click", () => this.events.onBoxAction("rotate"));
-    const toggle = el("button", "btn ghost");
-    toggle.textContent = "Wall ↔ floor";
-    toggle.title = "Toggle the selected box between wall and floor";
-    toggle.addEventListener("click", () => this.events.onBoxAction("toggle-kind"));
-    row2.append(select, rotate, toggle);
-
-    const row3 = el("div", "btnrow");
-    const wider = el("button", "btn ghost");
-    wider.textContent = "Wider";
-    wider.addEventListener("click", () => this.events.onBoxAction("wider"));
-    const narrower = el("button", "btn ghost");
-    narrower.textContent = "Narrower";
-    narrower.addEventListener("click", () => this.events.onBoxAction("narrower"));
-    const taller = el("button", "btn ghost");
-    taller.textContent = "Taller";
-    taller.addEventListener("click", () => this.events.onBoxAction("taller"));
-    const shorter = el("button", "btn ghost");
-    shorter.textContent = "Shorter";
-    shorter.addEventListener("click", () => this.events.onBoxAction("shorter"));
-    row3.append(wider, narrower, taller, shorter);
-
-    const row4 = el("div", "btnrow");
-    const del = el("button", "btn ghost");
-    del.textContent = "Delete";
-    del.addEventListener("click", () => this.events.onBoxAction("delete"));
-    const clear = el("button", "btn ghost");
-    clear.textContent = "Clear all";
-    clear.addEventListener("click", () => this.events.onClearBoxes());
-    row4.append(del, clear);
-
     const note = el("div", "hint");
     note.textContent =
-      "Keyboard in walk mode: B insert · F select/interact · I/O height · K/L width · ,/. rotate · Del delete.";
+      "Keyboard (walk/fly): B insert · F pick up/drop · I/O height · K/L width · ,/. rotate · Del delete · Tab free-cursor edit.";
     this.boxCount = el("span", "boxcount");
-    wrap.append(row1, row2, row3, row4, note, this.boxCount);
+    wrap.append(row1, note, this.boxCount);
     return wrap;
   }
 
