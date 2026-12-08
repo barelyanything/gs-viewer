@@ -311,13 +311,13 @@ export class BoxManager {
 
   private refreshVisibility(): void {
     for (const [id, visual] of this.visuals) {
-      const visible = this.editMode || this.ghostEnabled;
-      const selected = this.editMode && id === this.selectedId;
-      const hovered = this.editMode && id === this.hoveredId;
+      const selected = id === this.selectedId;
+      const visible = this.editMode || this.ghostEnabled || selected;
+      const hovered = this.editMode && id === this.hoveredId && !selected;
       visual.setVisible(visible);
       if (visible) {
         visual.setOpacity(
-          this.editMode ? (selected ? SELECTED_OPACITY : hovered ? 0.52 : SOLID_OPACITY) : GHOST_OPACITY,
+          selected ? SELECTED_OPACITY : this.editMode ? hovered ? 0.52 : SOLID_OPACITY : GHOST_OPACITY,
         );
         visual.setEdgeOpacity(selected ? 1 : hovered ? 0.95 : 0.9);
       } else {

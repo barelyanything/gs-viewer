@@ -32,18 +32,25 @@ npm run preview    # serve the production build
 | Key | Action |
 | --- | --- |
 | Click | Lock pointer (look around) |
-| WASD / arrows | Move (toward where the camera aims in fly mode) |
-| F | Toggle fly ↔ walk |
+| WASD | Move (toward where the camera aims in fly mode) |
+| Arrow keys | Rotate the camera (look up/down/left/right) |
+| P | Toggle fly ↔ walk |
 | E / Q | Up / down (fly) |
 | Shift | Sprint |
 | Ctrl | Crouch (walk) |
 | Space | Jump (walk) |
-| B / C / G | Sample boxes / clear / ghosts |
-| Tab | Box editor |
+| B | Insert a box |
+| F | Select/interact with the box in the crosshair |
+| I / O | Taller / shorter |
+| K / L | Wider / narrower |
+| , / . | Rotate box CCW / CW |
+| Del | Delete selected box |
+| C / G | Clear boxes / ghosts |
+| Tab | Box editor (free-cursor mouse editing) |
 | 1–9 | Jump to named view |
 | Esc | Release pointer / deselect / exit editor |
 
-The gear ⚙ opens the settings panel (Camera / World / Model / Boxes / Views).
+The gear ⚙ opens the settings panel (Avatar / World / Model / Boxes / Views).
 
 ## Test data
 

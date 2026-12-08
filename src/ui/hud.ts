@@ -80,13 +80,13 @@ export class Hud {
     const keys = document.createElement("div");
     keys.className = "keys";
     keys.textContent =
-      "WASD move toward aim · F walk/fly · Q/E up/down · Ctrl crouch · Space jump · Esc release";
+      "WASD move · P walk/fly · Q/E up/down · Ctrl crouch · Space jump · Esc release";
     this.resume.append(big, keys);
 
     this.hints = el("div");
     this.hints.id = "hints";
     this.hints.innerHTML =
-      "<b>WASD</b> move toward aim · <b>F</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>C</b> clear boxes · <b>G</b> ghosts · <b>H</b> hide";
+      "<b>WASD</b> move · <b>P</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>B</b> box · <b>F</b> select/interact · <b>C</b> clear boxes · <b>G</b> ghosts · <b>H</b> hide";
 
     this.progress = el("div");
     this.progress.id = "progress";
@@ -178,8 +178,8 @@ export class Hud {
     if (on) {
       if (this.savedHints === null) this.savedHints = this.hints.innerHTML;
       this.hints.innerHTML =
-        "<b>hover + Select</b> to move a box · <b>Enter</b> select · <b>R</b> rotate · " +
-        "<b>Del</b> delete · <b>dblclick</b> wall↔floor · <b>Esc</b> deselect · <b>Tab</b> exit";
+        "<b>hover + Select</b> to move a box · <b>I/O</b> height · <b>K/L</b> width · " +
+        "<b>,.</b> rotate · <b>Enter</b> select · <b>Del</b> delete · <b>Esc</b> deselect · <b>Tab</b> exit";
     } else if (this.savedHints !== null) {
       this.hints.innerHTML = this.savedHints;
       this.savedHints = null;

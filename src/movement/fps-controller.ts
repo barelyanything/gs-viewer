@@ -77,16 +77,19 @@ const EYE_LAMBDA = 10; // crouch/stand blend speed
 const MAX_PITCH = Math.PI / 2 - 0.01;
 
 const KEYS = {
-  fwd: ["KeyW", "ArrowUp"],
-  back: ["KeyS", "ArrowDown"],
-  left: ["KeyA", "ArrowLeft"],
-  right: ["KeyD", "ArrowRight"],
+  fwd: ["KeyW"],
+  back: ["KeyS"],
+  left: ["KeyA"],
+  right: ["KeyD"],
   up: ["KeyE"],
   down: ["KeyQ"],
   jump: ["Space"],
   crouch: ["ControlLeft", "ControlRight"],
   sprint: ["ShiftLeft", "ShiftRight"],
 } as const;
+
+/** Radians per second while an arrow key is held. */
+const LOOK_RATE = 1.9;
 
 /**
  * First-person movement controller with pointer-lock mouse look.
@@ -143,7 +146,7 @@ export class FpsController {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       return;
     }
-    if (e.code === "KeyF" && !e.repeat) {
+    if (e.code === "KeyP" && !e.repeat) {
       this.setMode(this.mode === "walk" ? "fly" : "walk");
     }
     this.keys[e.code] = true;
@@ -263,6 +266,8 @@ export class FpsController {
       this.applyCamera();
       return;
     }
+    // Arrow keys rotate the camera (a mouse substitute) — works locked or free.
+    this.applyArrowLook(frameDt);
     if (this.locked) {
       this.accumulator = Math.min(
         this.accumulator + frameDt,
@@ -276,6 +281,16 @@ export class FpsController {
       this.accumulator = 0;
     }
     this.applyCamera();
+  }
+
+  /** Arrow-key look: pitch/yaw at a constant rate, works locked or free. */
+  private applyArrowLook(frameDt: number): void {
+    const lookRate = LOOK_RATE * frameDt;
+    if (this.keys["ArrowLeft"]) this.yaw += lookRate;
+    if (this.keys["ArrowRight"]) this.yaw -= lookRate;
+    if (this.keys["ArrowUp"]) this.pitch += lookRate * 0.9;
+    if (this.keys["ArrowDown"]) this.pitch -= lookRate * 0.9;
+    this.pitch = THREE.MathUtils.clamp(this.pitch, -MAX_PITCH, MAX_PITCH);
   }
 
   private pressed(names: readonly string[]): boolean {

@@ -131,7 +131,7 @@ function main(): void {
   editor.onBoxesChanged = () => panel.setBoxCount(boxManager.count);
   editor.onFirstPlace = () =>
     hud.toast(
-      "Placed — hover + Select to move it · R rotate · Del delete · dblclick kind",
+      "Placed — F select · I/O height · K/L width · ,/. rotate · Del delete",
       "info",
       6000,
     );
@@ -178,13 +178,14 @@ function main(): void {
     onWorld: (patch) => patchWorld(patch),
     onBoxes: (patch) => patchBoxes(patch),
     onAddBox: () => editor.addBox(),
-    onSelectBox: () => editor.selectHovered(),
+    onSelectBox: () => editor.interact(),
     onBoxAction: (action) => {
       if (action === "delete") editor.deleteSelected();
       else if (action === "toggle-kind") editor.toggleKind();
       else if (action === "wider") editor.wider();
-      else if (action === "deeper") editor.deeper();
+      else if (action === "narrower") editor.narrower();
       else if (action === "taller") editor.taller();
+      else if (action === "shorter") editor.shorter();
       else if (action === "rotate") editor.rotate();
     },
     onClearBoxes: () => {

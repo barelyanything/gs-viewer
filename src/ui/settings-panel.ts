@@ -48,7 +48,7 @@ export interface SettingsPanelEvents {
   /** Select/deselect the box under the cursor. */
   onSelectBox: () => void;
   /** Resize/rotate/delete the selected box. */
-  onBoxAction: (action: "wider" | "deeper" | "taller" | "rotate" | "delete" | "toggle-kind") => void;
+  onBoxAction: (action: "wider" | "narrower" | "taller" | "shorter" | "rotate" | "delete" | "toggle-kind") => void;
   /** Removes all boxes. */
   onClearBoxes: () => void;
   /** Starts the two-point measure flow (main begins the measure tool). */
@@ -730,7 +730,7 @@ export class SettingsPanel {
     const row2 = el("div", "btnrow");
     const select = el("button", "btn ghost");
     select.textContent = "Select";
-    select.title = "Select the box under the cursor (or deselect)";
+    select.title = "Select the box under the cursor (or deselect) — same as F";
     select.addEventListener("click", () => this.events.onSelectBox());
     const rotate = el("button", "btn ghost");
     rotate.textContent = "Rotate";
@@ -746,13 +746,16 @@ export class SettingsPanel {
     const wider = el("button", "btn ghost");
     wider.textContent = "Wider";
     wider.addEventListener("click", () => this.events.onBoxAction("wider"));
-    const deeper = el("button", "btn ghost");
-    deeper.textContent = "Deeper";
-    deeper.addEventListener("click", () => this.events.onBoxAction("deeper"));
+    const narrower = el("button", "btn ghost");
+    narrower.textContent = "Narrower";
+    narrower.addEventListener("click", () => this.events.onBoxAction("narrower"));
     const taller = el("button", "btn ghost");
     taller.textContent = "Taller";
     taller.addEventListener("click", () => this.events.onBoxAction("taller"));
-    row3.append(wider, deeper, taller);
+    const shorter = el("button", "btn ghost");
+    shorter.textContent = "Shorter";
+    shorter.addEventListener("click", () => this.events.onBoxAction("shorter"));
+    row3.append(wider, narrower, taller, shorter);
 
     const row4 = el("div", "btnrow");
     const del = el("button", "btn ghost");
@@ -765,7 +768,7 @@ export class SettingsPanel {
 
     const note = el("div", "hint");
     note.textContent =
-      "Hover a box, then Select — move the mouse to slide it (it never leaves the ground). Keys: Enter select · R rotate · Del delete · Esc deselect/exit · Tab exit.";
+      "Keyboard in walk mode: B insert · F select/interact · I/O height · K/L width · ,/. rotate · Del delete.";
     this.boxCount = el("span", "boxcount");
     wrap.append(row1, row2, row3, row4, note, this.boxCount);
     return wrap;

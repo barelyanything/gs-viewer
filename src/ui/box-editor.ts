@@ -151,17 +151,13 @@ export class BoxEditor {
 
   // ---------------------------------------------------------------- actions
 
-  /** Spawn a standardized 50 cm cube on the ground in front of the player. */
+  /** Spawn a standardized 50 cm cube on the ground at the crosshair. */
   addBox(): void {
-    if (!this.active) this.enter();
     const u = 1 / this.metersPerUnit();
     const size = SPAWN_SIZE_M * u;
+    const pt = this.crosshairGroundPoint();
     const box = this.boxes.add({
-      pos: new THREE.Vector3(
-        this.controls.position.x - Math.sin(this.controls.yaw) * PLACE_AHEAD_M * u,
-        size * 0.5,
-        this.controls.position.z - Math.cos(this.controls.yaw) * PLACE_AHEAD_M * u,
-      ),
+      pos: new THREE.Vector3(pt.x, size * 0.5, pt.z),
       size: new THREE.Vector3(size, size, size),
       rotY: 0,
       kind: "wall",
@@ -175,9 +171,27 @@ export class BoxEditor {
     }
   }
 
+  /** Ground point the crosshair is aimed at (falls back in front of the player). */
+  private crosshairGroundPoint(): THREE.Vector3 {
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.viewer.camera);
+    const pt = this.raycaster.ray.intersectPlane(this.groundPlane(), this.scratchPt);
+    if (pt) return pt;
+    const u = 1 / this.metersPerUnit();
+    return new THREE.Vector3(
+      this.controls.position.x - Math.sin(this.controls.yaw) * PLACE_AHEAD_M * u,
+      0,
+      this.controls.position.z - Math.cos(this.controls.yaw) * PLACE_AHEAD_M * u,
+    );
+  }
+
   /** Grow the selected box along the world X axis (clamped to min size). */
   wider(): void {
     this.resizeAxis(0, RESIZE_STEP_M / this.metersPerUnit());
+  }
+
+  /** Shrink the selected box along the world X axis (clamped to min size). */
+  narrower(): void {
+    this.resizeAxis(0, -RESIZE_STEP_M / this.metersPerUnit());
   }
 
   /** Grow the selected box along the world Z axis (clamped to min size). */
@@ -187,20 +201,19 @@ export class BoxEditor {
 
   /** Grow the selected box along the Y axis — it sticks to the ground. */
   taller(): void {
-    const box = this.selected;
-    if (!box) return;
-    const min = MIN_SIZE_M / this.metersPerUnit();
-    const step = RESIZE_STEP_M / this.metersPerUnit();
-    box.size.y = Math.max(min, box.size.y + step);
-    box.pos.y = box.size.y * 0.5;
-    this.boxes.syncVisual(box);
+    this.resizeAxis(1, RESIZE_STEP_M / this.metersPerUnit());
   }
 
-  /** Rotate the selected box about Y by 15°. */
-  rotate(): void {
+  /** Shrink the selected box along the Y axis — it sticks to the ground. */
+  shorter(): void {
+    this.resizeAxis(1, -RESIZE_STEP_M / this.metersPerUnit());
+  }
+
+  /** Rotate the selected box about Y (dir: +1 CCW, -1 CW). */
+  rotate(dir = 1): void {
     const box = this.selected;
     if (!box) return;
-    box.rotY += (ROTATE_STEP_DEG * Math.PI) / 180;
+    box.rotY += dir * (ROTATE_STEP_DEG * Math.PI) / 180;
     this.boxes.syncVisual(box);
   }
 
@@ -220,13 +233,25 @@ export class BoxEditor {
     this.boxes.toggleKind(box.id);
   }
 
+  /**
+   * Interact with the box under the crosshair (F): select it, or deselect
+   * it if it is already selected. No pick = nothing happens. Works in any
+   * mode — walk/fly included.
+   */
+  interact(): void {
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.viewer.camera);
+    const pick = this.boxes.pick(this.raycaster.ray);
+    if (!pick) return;
+    this.select(pick.box.id === this.selectedId ? null : pick.box.id);
+  }
+
   private resizeAxis(axis: number, delta: number): void {
     const box = this.selected;
     if (!box) return;
     const min = MIN_SIZE_M / this.metersPerUnit();
     box.size.setComponent(axis, Math.max(min, box.size.getComponent(axis) + delta));
     if (axis === 1) {
-      box.pos.y = box.size.y * 0.5; // grow upward, bottom stays on the ground
+      box.pos.y = box.size.y * 0.5; // grow/shrink around the base, stays grounded
     }
     this.boxes.syncVisual(box);
   }
@@ -298,21 +323,39 @@ export class BoxEditor {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.active) return;
     if (
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement
     ) {
       return;
     }
+    if (e.repeat) return;
     switch (e.code) {
-      case "Tab":
-        e.preventDefault();
-        this.exit();
+      // Box-editing keys — work in any mode (walk/fly included), and never
+      // conflict with walking keys.
+      case "KeyB":
+        this.addBox();
         break;
-      case "Escape":
-        if (this.selectedId !== null) this.select(null);
-        else this.exit();
+      case "KeyF":
+        this.interact();
+        break;
+      case "KeyI":
+        this.taller();
+        break;
+      case "KeyO":
+        this.shorter();
+        break;
+      case "KeyK":
+        this.wider();
+        break;
+      case "KeyL":
+        this.narrower();
+        break;
+      case "Comma":
+        this.rotate(-1);
+        break;
+      case "Period":
+        this.rotate(1);
         break;
       case "Delete":
       case "Backspace":
@@ -321,12 +364,23 @@ export class BoxEditor {
           this.deleteSelected();
         }
         break;
+      // Edit-mode-only keys (the free-cursor mouse flow).
+      case "Tab":
+        e.preventDefault();
+        if (this.active) this.exit();
+        else this.enter();
+        break;
+      case "Escape":
+        if (!this.active) break;
+        if (this.selectedId !== null) this.select(null);
+        else this.exit();
+        break;
       case "Enter":
       case "Space":
-        if (!e.repeat) this.selectHovered();
+        if (this.active) this.selectHovered();
         break;
       case "KeyR":
-        if (!e.repeat && this.selectedId !== null) this.rotate();
+        if (this.selectedId !== null) this.rotate(1);
         break;
     }
   };
