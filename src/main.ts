@@ -885,7 +885,7 @@ function main(): void {
     last = time;
     if (camTransition) stepCamTransition(time);
     controls.update(dt);
-    editor.update();
+    editor.update(dt);
     viewer.render();
     hud.tickFps(dt);
   });

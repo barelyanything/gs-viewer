@@ -47,14 +47,19 @@ export class BoxEditor {
   private placedInSession = false;
   /** Last ground-plane point the selected box was dragged to (delta source). */
   private lastGround: THREE.Vector3 | null = null;
-  /** Id of the box carried with the player (rides in front of them), or null. */
+  /** Id of the box carried with the player, or null. */
   private carriedId: number | null = null;
+  /** Player-frame offset (x right, z forward) captured at pickup — the box
+   *  keeps its distance and angle from the player while carried. */
+  private carriedOffset: { x: number; z: number } | null = null;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly viewer: ViewerScene;
   private readonly controls: FpsController;
   private readonly boxes: BoxManager;
   private readonly metersPerUnit: () => number;
+
+  private readonly keys: Record<string, boolean> = {};
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
@@ -79,6 +84,7 @@ export class BoxEditor {
     canvas.addEventListener("mousedown", this.onMouseDown);
     canvas.addEventListener("dblclick", this.onDblClick);
     window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
   }
 
   dispose(): void {
@@ -88,6 +94,7 @@ export class BoxEditor {
     this.canvas.removeEventListener("mousedown", this.onMouseDown);
     this.canvas.removeEventListener("dblclick", this.onDblClick);
     window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
   }
 
   get selected(): BoxCollider | null {
@@ -218,7 +225,9 @@ export class BoxEditor {
     this.resizeAxis(1, -RESIZE_STEP_M / this.metersPerUnit());
   }
 
-  /** Rotate the selected box about Y (dir: +1 CCW, -1 CW). */
+  /** Rotate the selected box about Y (dir: +1 CCW, -1 CW). The held
+   *  ,/. keys rotate steplessly in update() — this is the single-step
+   *  fallback for the button. */
   rotate(dir = 1): void {
     const box = this.selected;
     if (!box) return;
@@ -262,8 +271,21 @@ export class BoxEditor {
     this.pickUp(pick.box.id);
   }
 
-  /** Pick up the box in the crosshair — it rides in front of the player. */
+  /**
+   * Pick up the box in the crosshair. The box does NOT jump to a fixed
+   * spot — it keeps the distance and angle it has right now (its relative
+   * offset in the player's frame), and keeps its orientation.
+   */
   private pickUp(id: number): void {
+    const box = this.boxes.get(id);
+    if (!box) return;
+    const yaw = this.controls.yaw;
+    const dx = box.pos.x - this.controls.position.x;
+    const dz = box.pos.z - this.controls.position.z;
+    // World offset → player frame (right / forward)
+    const localX = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+    const localZ = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
+    this.carriedOffset = { x: localX, z: localZ };
     this.carriedId = id;
     this.select(id);
   }
@@ -271,6 +293,7 @@ export class BoxEditor {
   /** Drop the carried box (it stays where it is). */
   drop(): void {
     this.carriedId = null;
+    this.carriedOffset = null;
   }
 
   /** Raycast the box under the crosshair. */
@@ -279,18 +302,47 @@ export class BoxEditor {
     return this.boxes.pick(this.raycaster.ray);
   }
 
-  /** Per-frame update — the carried box rides in front of the player. */
-  update(): void {
+  /** Per-frame update — the carried box keeps its relative offset; the
+   *  selected box rotates steplessly while ,/. are held. */
+  update(dt: number): void {
+    // Stepless rotation of the selected box (held ,/. keys)
+    if (this.selectedId !== null) {
+      const box = this.boxes.get(this.selectedId);
+      if (box) {
+        const rate = (75 * Math.PI) / 180; // 75°/s
+        if (this.keys["Comma"]) {
+          box.rotY -= rate * dt;
+          this.boxes.syncVisual(box);
+        }
+        if (this.keys["Period"]) {
+          box.rotY += rate * dt;
+          this.boxes.syncVisual(box);
+        }
+      }
+    }
+
     if (this.carriedId === null) return;
     const box = this.boxes.get(this.carriedId);
     if (!box) {
       this.carriedId = null;
+      this.carriedOffset = null;
       return;
     }
-    const u = 1 / this.metersPerUnit();
-    const dist = 1.5 * u;
-    box.pos.x = this.controls.position.x - Math.sin(this.controls.yaw) * dist;
-    box.pos.z = this.controls.position.z - Math.cos(this.controls.yaw) * dist;
+    if (this.carriedOffset === null) {
+      // Capture on first update (e.g. if the box was selected before pickup)
+      const yaw = this.controls.yaw;
+      const dx = box.pos.x - this.controls.position.x;
+      const dz = box.pos.z - this.controls.position.z;
+      this.carriedOffset = {
+        x: dx * Math.cos(yaw) - dz * Math.sin(yaw),
+        z: -dx * Math.sin(yaw) - dz * Math.cos(yaw),
+      };
+    }
+    const yaw = this.controls.yaw;
+    const ox = this.carriedOffset.x * Math.cos(yaw) - this.carriedOffset.z * Math.sin(yaw);
+    const oz = -this.carriedOffset.x * Math.sin(yaw) - this.carriedOffset.z * Math.cos(yaw);
+    box.pos.x = this.controls.position.x + ox;
+    box.pos.z = this.controls.position.z + oz;
     box.pos.y = box.size.y * 0.5;
     this.boxes.syncVisual(box);
   }
@@ -372,6 +424,10 @@ export class BoxEditor {
     }
   };
 
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.keys[e.code] = false;
+  };
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (
       e.target instanceof HTMLInputElement ||
@@ -379,6 +435,7 @@ export class BoxEditor {
     ) {
       return;
     }
+    this.keys[e.code] = true;
     if (e.repeat) return;
     switch (e.code) {
       // Box-editing keys — work in any mode (walk/fly included), and never
@@ -402,10 +459,8 @@ export class BoxEditor {
         this.narrower();
         break;
       case "Comma":
-        this.rotate(-1);
-        break;
       case "Period":
-        this.rotate(1);
+        // Stepless rotation handled in update() while the key is held.
         break;
       case "Delete":
       case "Backspace":
