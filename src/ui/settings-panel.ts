@@ -45,8 +45,6 @@ export interface SettingsPanelEvents {
   onAddBox: () => void;
   /** Toggle the box editor (same as Tab). */
   onToggleEdit?: () => void;
-  /** Removes all boxes. */
-  onClearBoxes: () => void;
   /** Starts the two-point measure flow (main begins the measure tool). */
   onCalibrate: () => void;
   onCalibrationApply: (realMeters: number) => void;
@@ -725,7 +723,7 @@ export class SettingsPanel {
 
     const note = el("div", "hint");
     note.textContent =
-      "Keyboard (walk/fly): B insert · F pick up/drop · I/O height · K/L width · ,/. rotate · Del delete · Tab free-cursor edit.";
+      "Keyboard (walk/fly): B insert · F pick up/drop · H/J thickness · I/O height · K/L width · ,/. rotate · Del delete · Tab free-cursor edit.";
     this.boxCount = el("span", "boxcount");
     wrap.append(row1, note, this.boxCount);
     return wrap;

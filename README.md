@@ -41,11 +41,12 @@ npm run preview    # serve the production build
 | Space | Jump (walk) |
 | B | Insert a box (at the crosshair) |
 | F | Pick up / drop the box in the crosshair (rides with you) |
+| H / J | Thicker / thinner |
 | I / O | Taller / shorter |
 | K / L | Wider / narrower |
-| , / . | Rotate box CCW / CW |
+| , / . | Rotate box CCW / CW (stepless) |
 | Del | Delete the carried/selected box |
-| C / G | Clear boxes / show collision boxes |
+| G | Show/hide collision boxes |
 | Tab | Free-cursor box editor |
 | 1–9 | Jump to named view |
 | Esc | Release pointer / deselect / exit editor |

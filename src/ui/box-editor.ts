@@ -22,9 +22,10 @@ import type { ViewerScene } from "../viewer/scene";
 
 /** Standard size of a freshly spawned box, meters. */
 const SPAWN_SIZE_M = 0.5;
-/** Step for Wider/Deeper/Taller buttons, meters. */
+/** Continuous resize rate while a key is held, meters/s. */
+const RESIZE_RATE_M_PER_S = 0.35;
+/** Single-step resize/rotate used by the panel buttons, meters / degrees. */
 const RESIZE_STEP_M = 0.1;
-/** Step for the Rotate button, degrees. */
 const ROTATE_STEP_DEG = 15;
 /** Fallback spawn distance in front of the player, meters. */
 const PLACE_AHEAD_M = 2;
@@ -303,19 +304,36 @@ export class BoxEditor {
   }
 
   /** Per-frame update — the carried box keeps its relative offset; the
-   *  selected box rotates steplessly while ,/. are held. */
+   *  selected box resizes/rotates steplessly while its keys are held. */
   update(dt: number): void {
-    // Stepless rotation of the selected box (held ,/. keys)
     if (this.selectedId !== null) {
       const box = this.boxes.get(this.selectedId);
       if (box) {
-        const rate = (75 * Math.PI) / 180; // 75°/s
-        if (this.keys["Comma"]) {
-          box.rotY -= rate * dt;
+        const rate = RESIZE_RATE_M_PER_S / this.metersPerUnit(); // scene units/s
+        const min = MIN_SIZE_M / this.metersPerUnit();
+        let changed = false;
+        if (this.keys["KeyH"]) { box.size.z += rate * dt; changed = true; }
+        if (this.keys["KeyJ"]) { box.size.z -= rate * dt; changed = true; }
+        if (this.keys["KeyK"]) { box.size.x += rate * dt; changed = true; }
+        if (this.keys["KeyL"]) { box.size.x -= rate * dt; changed = true; }
+        if (this.keys["KeyI"]) { box.size.y += rate * dt; changed = true; }
+        if (this.keys["KeyO"]) { box.size.y -= rate * dt; changed = true; }
+        if (changed) {
+          box.size.x = Math.max(min, box.size.x);
+          box.size.y = Math.max(min, box.size.y);
+          box.size.z = Math.max(min, box.size.z);
+          if (this.keys["KeyI"] || this.keys["KeyO"]) {
+            box.pos.y = box.size.y * 0.5; // stays grounded
+          }
           this.boxes.syncVisual(box);
         }
-        if (this.keys["Period"]) {
-          box.rotY += rate * dt;
+        const rotRate = (75 * Math.PI) / 180; // 75°/s
+        if (this.keys["Comma"]) {
+          box.rotY -= rotRate * dt;
+          this.boxes.syncVisual(box);
+        }
+        if (this.keys["Period"] || this.keys["KeyR"]) {
+          box.rotY += rotRate * dt;
           this.boxes.syncVisual(box);
         }
       }
@@ -447,20 +465,15 @@ export class BoxEditor {
         this.interact();
         break;
       case "KeyI":
-        this.taller();
-        break;
       case "KeyO":
-        this.shorter();
-        break;
       case "KeyK":
-        this.wider();
-        break;
       case "KeyL":
-        this.narrower();
-        break;
+      case "KeyH":
+      case "KeyJ":
       case "Comma":
       case "Period":
-        // Stepless rotation handled in update() while the key is held.
+      case "KeyR":
+        // Stepless resize/rotate handled in update() while the key is held.
         break;
       case "Delete":
       case "Backspace":
@@ -483,9 +496,6 @@ export class BoxEditor {
       case "Enter":
       case "Space":
         if (this.active) this.selectHovered();
-        break;
-      case "KeyR":
-        if (this.selectedId !== null) this.rotate(1);
         break;
     }
   };

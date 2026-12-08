@@ -61,7 +61,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     showPivotMarker: true,
   },
   boxes: {
-    showBoxes: false,
+    showBoxes: true,
   },
 };
 
@@ -83,7 +83,7 @@ export function loadSettings(): AppSettings {
     // Older settings saved "showGhosts" — carry it over.
     const legacyGhosts = (boxes as { showGhosts?: boolean } | undefined)?.showGhosts;
     Object.assign(merged.boxes, {
-      showBoxes: boxes?.showBoxes ?? legacyGhosts ?? false,
+      showBoxes: boxes?.showBoxes ?? legacyGhosts ?? true,
     });
   } catch {
     // Corrupt storage — fall back to defaults.

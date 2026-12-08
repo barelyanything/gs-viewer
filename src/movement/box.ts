@@ -109,7 +109,7 @@ export class BoxManager {
 
   private visuals = new Map<number, BoxVisual>();
   private nextId = 1;
-  private showBoxes = false;
+  private showBoxes = true;
   private editMode = false;
   /** Id of the editor-selected box, or null. */
   selectedId: number | null = null;
@@ -316,8 +316,10 @@ export class BoxManager {
   private refreshVisibility(): void {
     for (const [id, visual] of this.visuals) {
       const selected = id === this.selectedId;
-      const visible = this.editMode || this.showBoxes || selected;
       const hovered = this.editMode && id === this.hoveredId && !selected;
+      // All boxes are visible by default; the toggle hides them (only the
+      // selected box stays visible so you can always see what you're editing).
+      const visible = this.editMode || this.showBoxes || selected;
       visual.setVisible(visible);
       if (visible) {
         visual.setOpacity(

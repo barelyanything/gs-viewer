@@ -86,7 +86,7 @@ export class Hud {
     this.hints = el("div");
     this.hints.id = "hints";
     this.hints.innerHTML =
-      "<b>WASD</b> move · <b>P</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>B</b> box · <b>F</b> pick up/drop · <b>C</b> clear · <b>G</b> boxes · <b>H</b> hide";
+      "<b>WASD</b> move · <b>P</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>B</b> box · <b>F</b> pick up/drop · <b>H/J</b> thickness · <b>I/O</b> height · <b>K/L</b> width · <b>,.</b> rotate · <b>G</b> boxes · <b>H</b> hide";
 
     this.progress = el("div");
     this.progress.id = "progress";
@@ -178,8 +178,8 @@ export class Hud {
     if (on) {
       if (this.savedHints === null) this.savedHints = this.hints.innerHTML;
       this.hints.innerHTML =
-        "<b>hover + Select</b> to move a box · <b>I/O</b> height · <b>K/L</b> width · " +
-        "<b>,.</b> rotate · <b>Enter</b> select · <b>Del</b> delete · <b>Esc</b> deselect · <b>Tab</b> exit";
+        "<b>hover + Select</b> to move a box · <b>H/J</b> thickness · <b>I/O</b> height · " +
+        "<b>K/L</b> width · <b>,.</b> rotate · <b>Enter</b> select · <b>Del</b> delete · <b>Esc</b> deselect · <b>Tab</b> exit";
     } else if (this.savedHints !== null) {
       this.hints.innerHTML = this.savedHints;
       this.savedHints = null;

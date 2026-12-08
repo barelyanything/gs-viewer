@@ -158,12 +158,7 @@ function main(): void {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       return;
     }
-    if (e.code === "KeyC") {
-      boxManager.clear();
-      editor.select(null);
-      panel.setBoxCount(0);
-      hud.toast("Boxes cleared", "info");
-    } else if (e.code === "KeyG") {
+    if (e.code === "KeyG") {
       patchBoxes({ showBoxes: !settings.boxes.showBoxes });
     }
   };
@@ -178,12 +173,6 @@ function main(): void {
     onWorld: (patch) => patchWorld(patch),
     onBoxes: (patch) => patchBoxes(patch),
     onAddBox: () => editor.addBox(),
-    onClearBoxes: () => {
-      boxManager.clear();
-      editor.select(null);
-      panel.setBoxCount(0);
-      hud.toast("Boxes cleared", "info");
-    },
     onToggleEdit: () => editor.toggle(),
     onCalibrate: () => {
       if (pivotPicking) setPivotPicking(false);
