@@ -7,6 +7,7 @@ import {
   unpackSplat,
 } from "@sparkjsdev/spark";
 import { Camera } from "./camera";
+import { WAVE_VERTEX_SHADER } from "./wave-shader";
 
 /**
  * Magic-byte detection misses extension-defined formats (plain .sog, .splat,
@@ -107,6 +108,16 @@ export class ViewerScene {
   /** Owns the PerspectiveCamera (lens/FOV, world scale, aspect). */
   readonly rig: Camera;
 
+  /**
+   * Wave uniforms for the on-load materialization reveal. The vertex shader
+   * reads these each draw; the reveal controller updates them per-frame.
+   */
+  private readonly waveUniforms = {
+    uWaveRadius: { value: 0 },
+    uWaveSoftness: { value: 1 },
+    uWaveWhite: { value: 1 },
+  };
+
   /** The raw camera — movement and tools use this. */
   get camera(): THREE.PerspectiveCamera {
     return this.rig.camera;
@@ -200,7 +211,11 @@ export class ViewerScene {
     this.renderScale = THREE.MathUtils.clamp(config.renderScale ?? 1, 0.25, 2);
     this.applyPixelRatio();
 
-    this.spark = new SparkRenderer({ renderer: this.renderer });
+    this.spark = new SparkRenderer({
+      renderer: this.renderer,
+      vertexShader: WAVE_VERTEX_SHADER,
+      extraUniforms: this.waveUniforms,
+    });
     this.scene.add(this.spark);
     this.scene.add(this.root);
     this.root.add(this.modelGroup);
@@ -238,6 +253,18 @@ export class ViewerScene {
     if (clamped === this.renderScale) return;
     this.renderScale = clamped;
     this.applyPixelRatio();
+  }
+
+  /**
+   * Update the reveal wave uniforms. The vertex shader reads these each draw,
+   * so the wave rolls outward as the radius grows and the pale points fill in
+   * color as the white drops. Call this once per frame from the reveal
+   * controller.
+   */
+  setWave(radius: number, softness: number, white: number): void {
+    this.waveUniforms.uWaveRadius.value = radius;
+    this.waveUniforms.uWaveSoftness.value = softness;
+    this.waveUniforms.uWaveWhite.value = white;
   }
 
   render(): void {

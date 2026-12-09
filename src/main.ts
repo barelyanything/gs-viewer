@@ -137,34 +137,27 @@ function main(): void {
   // ------------------------------------------------------------- on-load reveal
 
   /**
-   * The materialization reveal: the scene fades in from a dark, out-of-focus
-   * haze and snaps into sharpness while the camera eases into its framed pose.
+   * The materialization wave: the scene assembles out of a haze of pale,
+   * sparse points that fill in color and density as a wave rolls outward from
+   * the viewer, while the camera eases into its framed pose.
    *
-   * The main visual effect is a screen-space fade from black: a DOM overlay
-   * that starts fully opaque and fades out over the reveal. This is much more
-   * noticeable than trying to modulate the splat opacity (which gets
-   * compensated for by the shader's alpha adjustment).
+   * The effect lives in the splat vertex shader (see `wave-shader.ts`): each
+   * splat's color is desaturated and faded by a smoothstep band whose radius
+   * sweeps outward from the camera. The sink below writes the wave uniforms.
    */
-  const revealOverlay = document.createElement("div");
-  revealOverlay.style.cssText =
-    "position:fixed;inset:0;background:#000;pointer-events:none;opacity:0;transition:none;z-index:9999;";
-  document.body.appendChild(revealOverlay);
-
   const reveal = new RevealController({
     duration: 2.6,
-    softFalloff: 0.15,
+    softness: 0.35,
     cameraPull: 0.06,
+    maxRadius: 1.2,
   });
   const revealSinks: RevealSinks = {
-    setOverlay: (v) => {
-      revealOverlay.style.opacity = String(v);
-    },
-    setOpacity: (v) => {
-      const mesh = viewer.splatMesh;
-      if (mesh) mesh.opacity = v;
-    },
-    setFalloff: (v) => {
-      viewer.spark.falloff = v;
+    setWave: (radius, softness, white) => {
+      // The controller reports the radius/softness as fractions of the content
+      // extent; convert to scene units.
+      const box = viewer.contentBoxInWorld();
+      const extent = box ? box.getSize(new THREE.Vector3()).length() : 0;
+      viewer.setWave(radius * extent, softness * extent, white);
     },
     setCameraPull: (fraction) => {
       if (fraction === 0) return;
