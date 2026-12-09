@@ -10,33 +10,6 @@ import type {
 const SENS_BASE = 0.0022;
 const LENS_PRESETS_MM = [14, 16, 20, 24, 28, 35, 50, 85];
 
-export type CalibrationUi =
-  | { kind: "idle" }
-  | { kind: "picking"; step: number }
-  | { kind: "result"; sceneDistance: number; guessMeters: number };
-
-/**
- * The Model tab's view of the transform (per-scene, not part of AppSettings):
- * rotation in *degrees*, everything else in scene units.
- */
-export interface ModelTransformUi {
-  offset: [number, number, number];
-  pivot: [number, number, number];
-  rot: { x: number; y: number; z: number };
-  scale: number;
-}
-
-/** A vec3 patch; `undefined` axes are left unchanged. */
-export type Vec3Patch = [number | undefined, number | undefined, number | undefined];
-
-export interface ModelPatch {
-  offset?: Vec3Patch;
-  pivot?: Vec3Patch;
-  /** Degrees. */
-  rot?: { x?: number; y?: number; z?: number };
-  scale?: number;
-}
-
 export interface SettingsPanelEvents {
   onCamera: (patch: Partial<CameraSettings>) => void;
   onWorld: (patch: Partial<WorldSettings>) => void;
@@ -45,35 +18,16 @@ export interface SettingsPanelEvents {
   onAddBox: () => void;
   /** Toggle the box editor (same as Tab). */
   onToggleEdit?: () => void;
-  /** Starts the two-point measure flow (main begins the measure tool). */
-  onCalibrate: () => void;
-  onCalibrationApply: (realMeters: number) => void;
-  onCalibrationCancel: () => void;
   /** Fired when the panel is opened (main uses it to release pointer lock). */
   onOpen?: () => void;
-  /** Model transform field commit (Model tab). */
-  onModel: (patch: ModelPatch) => void;
-  /** Toggle the click-to-place-pivot mode (Model tab). */
-  onModelPivotPick: () => void;
-  onModelCenterPivot: () => void;
-  onModelReset: () => void;
-  /** Re-fit the camera to the (robust) model content. */
-  onModelFrame: () => void;
-  /** Align the model's lowest content point with the ground plane (y=0). */
-  onModelAlignGround: () => void;
-}
-
-function formatNum(v: number): string {
-  return String(parseFloat(v.toPrecision(6)));
 }
 
 /**
- * Collapsible top-right settings panel with Camera and World tabs.
+ * Collapsible top-right settings panel — Avatar / View / Preset tabs.
  *
  * Fields commit on blur/Enter (the range input commits live); each commit
  * emits a patch to the app, which applies it, persists it, and calls
- * `sync()` back with the normalized values. The measure/calibration
- * sub-UI is driven from outside via `setCalibration()`.
+ * `sync()` back with the normalized values.
  */
 export class SettingsPanel {
   open = false;
@@ -81,18 +35,9 @@ export class SettingsPanel {
   private readonly events: SettingsPanelEvents;
   private readonly panel: HTMLElement;
   private readonly bodyCamera: HTMLElement;
-  private readonly bodyWorld: HTMLElement;
-  private readonly bodyModel: HTMLElement;
-  private readonly bodyBoxes: HTMLElement;
-  /** Views tab body — filled by the presets panel via `attachViewsBody`. */
-  private readonly bodyViews: HTMLElement;
-  /** Whether the click-to-place-pivot mode is armed (button state). */
-  private modelPicking = false;
+  private readonly bodyView: HTMLElement;
+  private readonly bodyPreset: HTMLElement;
   // Assigned inside build helpers called from the constructor.
-  private calib!: HTMLElement;
-  private calibStatus!: HTMLElement;
-  private calibResult!: HTMLElement;
-  private calibInput!: HTMLInputElement;
   private lensInput!: HTMLInputElement;
   private fovInput!: HTMLInputElement;
   private eyeInput!: HTMLInputElement;
@@ -102,18 +47,10 @@ export class SettingsPanel {
   private jumpInput!: HTMLInputElement;
   private sensInput!: HTMLInputElement;
   private sensValue!: HTMLElement;
-  private scaleInput!: HTMLInputElement;
-  private renderScaleInput!: HTMLInputElement;
-  private flipInput!: HTMLInputElement;
   private ghostInput!: HTMLInputElement;
   private boxCount!: HTMLElement;
   private gridInput!: HTMLInputElement;
   private markerInput!: HTMLInputElement;
-  private modelOffsetInputs!: HTMLInputElement[];
-  private modelPivotInputs!: HTMLInputElement[];
-  private modelRotInputs!: HTMLInputElement[];
-  private modelScaleInput!: HTMLInputElement;
-  private modelPickButton!: HTMLElement;
   private readonly presetButtons: { mm: number; el: HTMLElement }[] = [];
   private disposed = false;
 
@@ -147,20 +84,14 @@ export class SettingsPanel {
     const tabs = el("div", "tabs");
     const tabCamera = el("button", "tab on");
     tabCamera.textContent = "Avatar";
-    const tabWorld = el("button", "tab");
-    tabWorld.textContent = "World";
-    const tabModel = el("button", "tab");
-    tabModel.textContent = "Model";
-    const tabBoxes = el("button", "tab");
-    tabBoxes.textContent = "Boxes";
-    const tabViews = el("button", "tab");
-    tabViews.textContent = "Views";
+    const tabView = el("button", "tab");
+    tabView.textContent = "View";
+    const tabPreset = el("button", "tab");
+    tabPreset.textContent = "Preset";
     tabCamera.addEventListener("click", () => this.switchTab("camera"));
-    tabWorld.addEventListener("click", () => this.switchTab("world"));
-    tabModel.addEventListener("click", () => this.switchTab("model"));
-    tabBoxes.addEventListener("click", () => this.switchTab("boxes"));
-    tabViews.addEventListener("click", () => this.switchTab("views"));
-    tabs.append(tabCamera, tabWorld, tabModel, tabBoxes, tabViews);
+    tabView.addEventListener("click", () => this.switchTab("view"));
+    tabPreset.addEventListener("click", () => this.switchTab("preset"));
+    tabs.append(tabCamera, tabView, tabPreset);
 
     this.bodyCamera = el("div", "body on");
     this.bodyCamera.append(
@@ -180,62 +111,24 @@ export class SettingsPanel {
       this.jumpField(),
     );
 
-    this.bodyWorld = el("div", "body");
-    this.bodyWorld.append(
-      this.scaleField(),
-      this.calibration(),
-      this.flipField(),
-      this.renderScaleField(),
-    );
-
-    this.bodyModel = el("div", "body");
-    this.bodyModel.append(
-      this.modelButtons(),
-      this.vec3Field("Pivot", "u", (inputs) => {
-        this.modelPivotInputs = inputs;
-      }, (v) => this.events.onModel({ pivot: v })),
-      this.vec3Field("Position", "u", (inputs) => {
-        this.modelOffsetInputs = inputs;
-      }, (v) => this.events.onModel({ offset: v })),
-      this.vec3Field("Rotation", "°", (inputs) => {
-        this.modelRotInputs = inputs;
-      }, (v) =>
-        this.events.onModel({
-          rot: {
-            x: v[0],
-            y: v[1],
-            z: v[2],
-          },
-        }),
-      ),
-      this.fieldShell(
-        "Scale", "×", 0.01, 1000, "any",
-        (input) => {
-          this.modelScaleInput = input;
-        },
-        (v) => this.events.onModel({ scale: v }),
-        "Uniform multiplier about the pivot.",
-      ),
+    this.bodyView = el("div", "body");
+    this.bodyView.append(
+      this.sectionLabel("Visibility"),
       this.markerField(),
       this.gridField(),
-    );
-
-    this.bodyBoxes = el("div", "body");
-    this.bodyBoxes.append(
       this.ghostField(),
+      this.sectionLabel("Boxes"),
       this.boxButtons(),
     );
 
-    this.bodyViews = el("div", "body");
+    this.bodyPreset = el("div", "body");
 
     this.panel.append(
       head,
       tabs,
       this.bodyCamera,
-      this.bodyWorld,
-      this.bodyModel,
-      this.bodyBoxes,
-      this.bodyViews,
+      this.bodyView,
+      this.bodyPreset,
     );
     root.append(gear, this.panel);
 
@@ -250,30 +143,24 @@ export class SettingsPanel {
     if (open) this.events.onOpen?.();
   }
 
-  switchTab(tab: "camera" | "world" | "model" | "boxes" | "views"): void {
+  switchTab(tab: "camera" | "view" | "preset"): void {
     this.bodyCamera.classList.toggle("on", tab === "camera");
-    this.bodyWorld.classList.toggle("on", tab === "world");
-    this.bodyModel.classList.toggle("on", tab === "model");
-    this.bodyBoxes.classList.toggle("on", tab === "boxes");
-    this.bodyViews.classList.toggle("on", tab === "views");
+    this.bodyView.classList.toggle("on", tab === "view");
+    this.bodyPreset.classList.toggle("on", tab === "preset");
     for (const button of this.panel.querySelectorAll<HTMLButtonElement>(".tab")) {
       const name =
         tab === "camera"
           ? "Avatar"
-          : tab === "world"
-            ? "World"
-            : tab === "model"
-              ? "Model"
-              : tab === "boxes"
-                ? "Boxes"
-                : "Views";
+          : tab === "view"
+            ? "View"
+            : "Preset";
       button.classList.toggle("on", button.textContent === name);
     }
   }
 
-  /** The presets panel renders into this slot (the Views tab). */
+  /** The presets panel renders into this slot (the Preset tab). */
   attachViewsBody(host: HTMLElement): void {
-    this.bodyViews.append(host);
+    this.bodyPreset.append(host);
   }
 
   /** Repopulate every field from settings (after an apply/normalize round-trip). */
@@ -292,68 +179,15 @@ export class SettingsPanel {
     const pct = Math.round((camera.mouseSensitivity / SENS_BASE) * 100);
     this.sensInput.value = String(pct);
     this.sensValue.textContent = `${pct}%`;
-    this.scaleInput.value = formatNum(world.scale);
-    this.renderScaleInput.value = world.renderScale.toFixed(2);
-    this.flipInput.checked = world.flip;
     this.gridInput.checked = world.showGrid;
     this.markerInput.checked = world.showPivotMarker;
     this.ghostInput.checked = boxes.showBoxes;
     this.boxCount.textContent = String(boxCount);
   }
 
-  /** Repopulate the Model tab (it is per-scene, not part of AppSettings). */
-  syncModel(t: ModelTransformUi, picking: boolean): void {
-    this.modelOffsetInputs.forEach((input, i) => {
-      input.value = formatNum(t.offset[i]);
-    });
-    this.modelPivotInputs.forEach((input, i) => {
-      input.value = formatNum(t.pivot[i]);
-    });
-    const rotKeys: ("x" | "y" | "z")[] = ["x", "y", "z"];
-    this.modelRotInputs.forEach((input, i) => {
-      input.value = formatNum(t.rot[rotKeys[i]]);
-    });
-    this.modelScaleInput.value = formatNum(t.scale);
-    this.setModelPicking(picking);
-  }
-
-  /** Update the place-pivot button's armed state. */
-  setModelPicking(picking: boolean): void {
-    if (this.modelPicking === picking) return;
-    this.modelPicking = picking;
-    this.modelPickButton.classList.toggle("on", picking);
-    this.modelPickButton.textContent = picking ? "Click the viewport to place pivot…" : "Place pivot by clicking";
-  }
-
   /** Update the box count badge (boxes are not part of AppSettings). */
   setBoxCount(count: number): void {
     this.boxCount.textContent = String(count);
-  }
-
-  /** Drive the calibration sub-UI (from the measure tool's state). */
-  setCalibration(ui: CalibrationUi): void {
-    if (ui.kind === "idle") {
-      this.calib.classList.remove("on");
-      this.calibStatus.textContent = "";
-      this.calibResult.classList.remove("on");
-      return;
-    }
-    this.calib.classList.add("on");
-    if (ui.kind === "picking") {
-      this.calibStatus.textContent =
-        ui.step === 1
-          ? "Click the first point on the scene…"
-          : "Click the second point… (Esc cancels)";
-      this.calibResult.classList.remove("on");
-    } else {
-      this.calibStatus.textContent = `measured ${ui.sceneDistance.toFixed(
-        2,
-      )} scene units apart`;
-      this.calibResult.classList.add("on");
-      this.calibInput.value = formatNum(ui.guessMeters);
-      this.calibInput.focus();
-      this.calibInput.select();
-    }
   }
 
   dispose(): void {
@@ -481,85 +315,6 @@ export class SettingsPanel {
    * the parsed values; cleared fields come back as `undefined` and are left
    * unchanged by the app.
    */
-  private vec3Field(
-    text: string,
-    unit: string | null,
-    assign: (inputs: HTMLInputElement[]) => void,
-    onCommit: (v: Vec3Patch) => void,
-    hint?: string,
-  ): HTMLElement {
-    const wrap = el("div", "field");
-    wrap.append(label(text));
-    const row = el("div", "v3");
-    const inputs: HTMLInputElement[] = [];
-    for (let i = 0; i < 3; i++) {
-      const input = document.createElement("input");
-      input.type = "number";
-      input.step = "any";
-      input.addEventListener("change", () => {
-        const values: Vec3Patch = inputs.map((inp) => {
-          const v = parseFloat(inp.value);
-          return Number.isNaN(v) ? undefined : v;
-        }) as Vec3Patch;
-        onCommit(values);
-      });
-      inputs.push(input);
-      row.append(input);
-    }
-    if (unit) {
-      const u = el("span", "unit");
-      u.textContent = unit;
-      row.append(u);
-    }
-    assign(inputs);
-    wrap.append(row);
-    if (hint) {
-      const note = el("div", "hint");
-      note.textContent = hint;
-      wrap.append(note);
-    }
-    return wrap;
-  }
-
-  private modelButtons(): HTMLElement {
-    const row = el("div", "btnrow");
-
-    const pick = el("button", "btn");
-    pick.textContent = "Place pivot by clicking";
-    pick.addEventListener("click", () => this.events.onModelPivotPick());
-    this.modelPickButton = pick;
-
-    const center = el("button", "btn ghost");
-    center.textContent = "Center pivot";
-    center.title = "Move the pivot to the model's (robust) content center";
-    center.addEventListener("click", () => this.events.onModelCenterPivot());
-
-    const reset = el("button", "btn ghost");
-    reset.textContent = "Reset";
-    reset.title = "Back to the as-loaded orientation";
-    reset.addEventListener("click", () => this.events.onModelReset());
-
-    const frame = el("button", "btn ghost");
-    frame.textContent = "Frame model";
-    frame.title = "Fit the camera to the model content (ignores stray splats)";
-    frame.addEventListener("click", () => this.events.onModelFrame());
-
-    const align = el("button", "btn ghost");
-    align.textContent = "Align ground";
-    align.title = "Shift the model so its lowest content point sits on the ground plane (y=0)";
-    align.addEventListener("click", () => this.events.onModelAlignGround());
-
-    row.append(pick, center, reset, frame, align);
-
-    const note = el("div", "hint");
-    note.textContent =
-      "The marker is the pivot; rotation and scale act about it. " +
-      "Click the viewport to move it. Saved in the scene config, per model.";
-    const wrap = el("div", "boxtools");
-    wrap.append(row, note);
-    return wrap;
-  }
-
   private eyedField(): HTMLElement {
     return this.fieldShell(
       "Eye height", "m", 0.4, 2.5, 0.05,
@@ -607,27 +362,6 @@ export class SettingsPanel {
         this.jumpInput = input;
       },
       (v) => this.events.onCamera({ jumpHeightM: v }),
-    );
-  }
-
-  private scaleField(): HTMLElement {
-    return this.fieldShell(
-      "World scale", "m/unit", 0.0001, 10000, "any",
-      (input) => {
-        this.scaleInput = input;
-      },
-      (v) => this.events.onWorld({ scale: v }),
-      "Meters per scene unit — the splat is never rescaled.",
-    );
-  }
-
-  private renderScaleField(): HTMLElement {
-    return this.fieldShell(
-      "Render scale", "×", 0.25, 2, 0.25,
-      (input) => {
-        this.renderScaleInput = input;
-      },
-      (v) => this.events.onWorld({ renderScale: v }),
     );
   }
 
@@ -680,20 +414,6 @@ export class SettingsPanel {
     return row;
   }
 
-  private flipField(): HTMLElement {
-    const row = el("div", "check");
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.addEventListener("change", () => {
-      this.events.onWorld({ flip: input.checked });
-    });
-    this.flipInput = input;
-    const text = document.createElement("label");
-    text.textContent = "Flip scene (3DGS exports are −Y up)";
-    row.append(input, text);
-    return row;
-  }
-
   private ghostField(): HTMLElement {
     const row = el("div", "check");
     const input = document.createElement("input");
@@ -729,52 +449,6 @@ export class SettingsPanel {
     return wrap;
   }
 
-  private calibration(): HTMLElement {
-    const box = el("div", "calib");
-    this.calib = box;
-
-    const button = el("button", "btn");
-    button.textContent = "Calibrate scale (measure a known distance)";
-    button.addEventListener("click", () => this.events.onCalibrate());
-
-    this.calibStatus = el("div", "calib-status");
-    box.append(button, this.calibStatus);
-
-    this.calibResult = el("div", "calib-result");
-    const text = document.createElement("span");
-    text.textContent = "that distance is";
-    const input = document.createElement("input");
-    input.type = "number";
-    input.min = "0.01";
-    input.step = "0.1";
-    input.value = "1";
-    this.calibInput = input;
-    const unit = el("span", "unit");
-    unit.textContent = "m";
-    const apply = el("button", "btn");
-    apply.textContent = "Apply";
-    const cancel = el("button", "btn ghost");
-    cancel.textContent = "Cancel";
-    const doApply = (): void => {
-      const v = parseFloat(this.calibInput.value);
-      if (!Number.isNaN(v) && v > 0) {
-        this.events.onCalibrationApply(v);
-        this.setCalibration({ kind: "idle" });
-      }
-    };
-    apply.addEventListener("click", doApply);
-    this.calibInput.addEventListener("keydown", (e) => {
-      if (e.code === "Enter") doApply();
-    });
-    cancel.addEventListener("click", () => {
-      this.events.onCalibrationCancel();
-      this.setCalibration({ kind: "idle" });
-    });
-    this.calibResult.append(text, this.calibInput, unit, apply, cancel);
-    box.append(this.calibResult);
-
-    return box;
-  }
 }
 
 // ------------------------------------------------------------------ helpers

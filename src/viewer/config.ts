@@ -76,12 +76,16 @@ export interface GsConfig {
   format: typeof CONFIG_FORMAT;
   version: number;
   scene: ConfigScene;
-  world: { scale: number };
+  world: { scale: number; showGrid: boolean; showPivotMarker: boolean };
   /** Model transform — null for configs saved before it existed. */
   model: ConfigModel | null;
   camera: ConfigCamera;
+  /** Fly/walk mode — null for configs saved before it existed. */
+  mode: "walk" | "fly" | null;
   /** Spawn view — null for a config saved before any spawn was captured. */
   spawn: ConfigSpawn | null;
+  /** Whether collision boxes are shown — null for older configs. */
+  showBoxes: boolean | null;
   views: ConfigView[];
   boxes: ConfigBox[];
 }
@@ -133,6 +137,8 @@ export function parseConfig(text: string): GsConfig {
 
   const sceneRaw = (o.scene ?? {}) as Record<string, unknown>;
   const worldRaw = (o.world ?? {}) as Record<string, unknown>;
+  const modeRaw = typeof o.mode === "string" ? o.mode : null;
+  const showBoxesRaw = typeof o.showBoxes === "boolean" ? o.showBoxes : null;
   const cameraRaw = (o.camera ?? {}) as Record<string, unknown>;
   const boxesRaw = Array.isArray(o.boxes) ? o.boxes : [];
   const viewsRaw = Array.isArray(o.views) ? o.views : [];
@@ -223,10 +229,16 @@ export function parseConfig(text: string): GsConfig {
     format: CONFIG_FORMAT,
     version: CONFIG_VERSION,
     scene,
-    world: { scale: num(worldRaw.scale, 1, "world.scale") },
+    world: {
+      scale: num(worldRaw.scale, 1, "world.scale"),
+      showGrid: typeof worldRaw.showGrid === "boolean" ? worldRaw.showGrid : true,
+      showPivotMarker: typeof worldRaw.showPivotMarker === "boolean" ? worldRaw.showPivotMarker : true,
+    },
     model,
     camera,
+    mode: modeRaw === "walk" || modeRaw === "fly" ? modeRaw : null,
     spawn,
+    showBoxes: showBoxesRaw,
     views,
     boxes,
   };
@@ -253,10 +265,12 @@ function parseModel(mr: Record<string, unknown>): ConfigModel {
 
 export interface ConfigBuildInput {
   scene: ConfigScene;
-  world: { scale: number };
+  world: { scale: number; showGrid: boolean; showPivotMarker: boolean };
   model: ConfigModel | null;
   camera: ConfigCamera;
+  mode: "walk" | "fly" | null;
   spawn: ConfigSpawn | null;
+  showBoxes: boolean;
   views: ConfigView[];
   boxes: ConfigBox[];
 }
@@ -267,7 +281,11 @@ export function buildConfig(input: ConfigBuildInput): GsConfig {
     format: CONFIG_FORMAT,
     version: CONFIG_VERSION,
     scene: { ...input.scene },
-    world: { scale: input.world.scale },
+    world: {
+      scale: input.world.scale,
+      showGrid: input.world.showGrid,
+      showPivotMarker: input.world.showPivotMarker,
+    },
     model: input.model
       ? {
           offset: [...input.model.offset],
@@ -277,7 +295,9 @@ export function buildConfig(input: ConfigBuildInput): GsConfig {
         }
       : null,
     camera: { ...input.camera },
+    mode: input.mode,
     spawn: input.spawn ? { ...input.spawn, pos: [...input.spawn.pos] } : null,
+    showBoxes: input.showBoxes,
     views: input.views.map((v) => ({ ...v, pos: [...v.pos] })),
     boxes: input.boxes.map((b) => ({ ...b, pos: [...b.pos], size: [...b.size] })),
   };

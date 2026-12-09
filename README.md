@@ -51,7 +51,7 @@ npm run preview    # serve the production build
 | 1–9 | Jump to named view |
 | Esc | Release pointer / deselect / exit editor |
 
-The gear ⚙ opens the settings panel (Avatar / World / Model / Boxes / Views).
+The gear ⚙ opens the settings panel (Avatar / View / Preset).
 
 ## Test data
 

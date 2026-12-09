@@ -6,8 +6,6 @@ import {
 } from "./viewer/scene";
 import { FileDrop } from "./viewer/file-drop";
 import { autoFitCamera } from "./viewer/auto-fit";
-import { MeasureTool } from "./viewer/measure";
-import { pickScenePoint } from "./viewer/pick";
 import {
   FpsController,
   type FpsSettings,
@@ -39,7 +37,6 @@ import {
 import { Hud } from "./ui/hud";
 import {
   SettingsPanel,
-  type ModelPatch,
 } from "./ui/settings-panel";
 import { BoxEditor } from "./ui/box-editor";
 import { PresetsPanel } from "./ui/presets-panel";
@@ -165,39 +162,15 @@ function main(): void {
   window.addEventListener("keydown", onKeyH);
   window.addEventListener("keydown", onKeyBoxes);
 
-  // -------------------------------------------------------- settings + measure
-
-  const measure = new MeasureTool(viewer);
   const panel = new SettingsPanel(hudRoot, settings, {
     onCamera: (patch) => patchCamera(patch),
     onWorld: (patch) => patchWorld(patch),
     onBoxes: (patch) => patchBoxes(patch),
     onAddBox: () => editor.addBox(),
     onToggleEdit: () => editor.toggle(),
-    onCalibrate: () => {
-      if (pivotPicking) setPivotPicking(false);
-      measure.start();
-    },
-    onCalibrationApply: (realMeters) => {
-      if (lastMeasureDistance > 1e-9 && realMeters > 0) {
-        const scale = realMeters / lastMeasureDistance;
-        patchWorld({ scale });
-        hud.toast(
-          `World scale set to ${Number(scale.toPrecision(4))} m/unit`,
-          "ok",
-        );
-      }
-    },
-    onCalibrationCancel: () => measure.cancel(),
     onOpen: () => {
       if (document.pointerLockElement) document.exitPointerLock();
     },
-    onModel: (patch) => applyModel(patch),
-    onModelPivotPick: () => setPivotPicking(!pivotPicking),
-    onModelCenterPivot: () => commitModelPreset(true),
-    onModelReset: () => commitModelPreset(false),
-    onModelFrame: () => frameModel(),
-    onModelAlignGround: () => alignGround(),
   });
 
   // Views tab (presets): capture/rename/delete camera poses, keys 1–9.
@@ -205,32 +178,11 @@ function main(): void {
     getPose: readPose,
     onApply: (pose) => goToPose(pose, false),
     onSaveConfig: saveConfig,
-    isDisabled: () => editor.active || measure.active,
+    isDisabled: () => editor.active,
   });
   panel.attachViewsBody(presets.host);
 
-  let lastMeasureDistance = 0;
-  measure.onStateChange = (active, step) => {
-    controls.lockEnabled = !active;
-    if (!active) {
-      panel.setCalibration({ kind: "idle" });
-      return;
-    }
-    if (document.pointerLockElement) document.exitPointerLock();
-    panel.setCalibration({ kind: "picking", step });
-  };
-  measure.onDistance = (sceneDistance) => {
-    lastMeasureDistance = sceneDistance;
-    panel.setCalibration({
-      kind: "result",
-      sceneDistance,
-      guessMeters: sceneDistance * settings.world.scale,
-    });
-  };
-
   // ------------------------------------------------------------- model transform
-
-  let pivotPicking = false;
 
   /**
    * Keep the player inside the (possibly transformed) scene: clamp to the
@@ -250,118 +202,9 @@ function main(): void {
     controls.velocity.set(0, 0, 0);
   }
 
-  /** Repopulate the Model tab from the viewer's live transform. */
-  function syncModelPanel(): void {
-    const t = viewer.getModelTransform();
-    const deg = (r: number) => (r * 180) / Math.PI;
-    panel.syncModel(
-      {
-        offset: [...t.offset],
-        pivot: [...t.pivot],
-        rot: { x: deg(t.rot.x), y: deg(t.rot.y), z: deg(t.rot.z) },
-        scale: t.scale,
-      },
-      pivotPicking,
-    );
-  }
-
-  /** A Model tab field commit; `undefined` axes/fields are left as-is. */
-  function applyModel(patch: ModelPatch): void {
-    if (!viewer.splatMesh) {
-      hud.toast("Drop a splat file first", "info");
-      return;
-    }
-    const t = viewer.getModelTransform();
-    const deg2rad = (d: number) => (d * Math.PI) / 180;
-    const mergeVec = (
-      cur: [number, number, number],
-      next?: [number | undefined, number | undefined, number | undefined],
-    ): [number, number, number] =>
-      next
-        ? ([0, 1, 2].map((i) => next[i] ?? cur[i]) as [number, number, number])
-        : cur;
-    const scale = Math.max(patch.scale ?? t.scale, 1e-4);
-    viewer.setModelTransform({
-      offset: mergeVec(t.offset, patch.offset),
-      pivot: mergeVec(t.pivot, patch.pivot),
-      rot: {
-        x: patch.rot?.x != null ? deg2rad(patch.rot.x) : t.rot.x,
-        y: patch.rot?.y != null ? deg2rad(patch.rot.y) : t.rot.y,
-        z: patch.rot?.z != null ? deg2rad(patch.rot.z) : t.rot.z,
-      },
-      scale,
-    });
-    clampPlayerToScene();
-    syncModelPanel();
-  }
-
-  /** The "Center pivot" / "Reset" buttons. */
-  function commitModelPreset(center: boolean): void {
-    if (!viewer.splatMesh) {
-      hud.toast("Drop a splat file first", "info");
-      return;
-    }
-    if (center) viewer.centerPivot();
-    else viewer.resetModelTransform();
-    clampPlayerToScene();
-    syncModelPanel();
-  }
-
-  /** Arm/disarm click-to-place-pivot (mutually exclusive with the measure). */
-  function setPivotPicking(on: boolean): void {
-    if (pivotPicking === on) return;
-    pivotPicking = on;
-    if (on && measure.active) measure.cancel();
-    controls.lockEnabled = !on;
-    if (on && document.pointerLockElement) document.exitPointerLock();
-    panel.setModelPicking(on);
-    hud.toast(
-      on ? "Click the scene to move the pivot (Esc cancels)" : "Pivot picking off",
-      "info",
-      4000,
-    );
-  }
-
-  /**
-   * A clicked world point → the as-loaded pivot coordinate, so the pivot
-   * lands where the user clicked. (world = offset + pivot + s·R·(u − pivot))
-   */
-  function placePivotAt(world: THREE.Vector3): void {
-    const t = viewer.getModelTransform();
-    const v = world
-      .clone()
-      .sub(new THREE.Vector3(...t.offset))
-      .sub(new THREE.Vector3(...t.pivot));
-    v.applyQuaternion(
-      new THREE.Quaternion()
-        .setFromEuler(new THREE.Euler(t.rot.x, t.rot.y, t.rot.z))
-        .invert(),
-    );
-    v.multiplyScalar(1 / Math.max(t.scale, 1e-4));
-    const pivot = new THREE.Vector3(...t.pivot).add(v);
-    viewer.setModelTransform({ ...t, pivot: [pivot.x, pivot.y, pivot.z] });
-    clampPlayerToScene();
-    syncModelPanel();
-  }
-
-  const onPivotPickClick = (e: MouseEvent): void => {
-    if (!pivotPicking || editor.active || measure.active) return;
-    const point = pickScenePoint(viewer, e.clientX, e.clientY);
-    if (!point) return;
-    placePivotAt(point);
-    setPivotPicking(false);
-  };
-  viewer.renderer.domElement.addEventListener("click", onPivotPickClick);
-
-  const onPivotPickKey = (e: KeyboardEvent): void => {
-    if (e.code === "Escape" && pivotPicking) setPivotPicking(false);
-  };
-  window.addEventListener("keydown", onPivotPickKey);
-
   /**
    * Re-fit the camera to the robust content box (p02–p98 of the splats,
    * after the model transform) — stray splats don't push the camera away.
-   * The on-load auto-fit (full bounds) is unchanged.
    */
   function frameModel(): void {
     if (!viewer.splatMesh) {
@@ -385,7 +228,6 @@ function main(): void {
     }
     viewer.alignGround();
     clampPlayerToScene();
-    syncModelPanel();
     hud.toast("Aligned the model to the ground", "info", 4000);
   }
 
@@ -448,7 +290,6 @@ function main(): void {
     controls,
     hud,
     drop,
-    measure,
     panel,
     editor,
     boxes: boxManager,
@@ -463,9 +304,7 @@ function main(): void {
     setModelTransform: (t: ModelTransform) => {
       viewer.setModelTransform(t);
       clampPlayerToScene();
-      syncModelPanel();
-    },
-    setPivotPicking,
+      },
     frameModel,
     alignGround,
     getSceneInfo: () => sceneInfo,
@@ -690,8 +529,18 @@ function main(): void {
   function applyConfig(config: GsConfig): void {
     if (!sceneInfo) return;
     // 1) World scale first — the model transform + boxes below are stored in
-    //    meters and converted with the *new* scale.
-    patchWorld({ scale: config.world.scale });
+    //    meters and converted with the *new* scale. Visibility toggles ride
+    //    along too (they are view preferences, not per-scene transforms).
+    patchWorld({
+      scale: config.world.scale,
+      showGrid: config.world.showGrid,
+      showPivotMarker: config.world.showPivotMarker,
+    });
+    patchBoxes({ showBoxes: config.showBoxes ?? settings.boxes.showBoxes });
+    if (config.mode) {
+      controls.setMode(config.mode);
+      hud.setMode(config.mode);
+    }
 
     // 2) Model transform: meters → scene units via the (new) scale.
     if (config.model) {
@@ -716,8 +565,7 @@ function main(): void {
         scale: config.model.scale,
       });
       clampPlayerToScene();
-      syncModelPanel();
-    }
+      }
 
     // 3) Camera settings.
     applySettings({
@@ -753,8 +601,8 @@ function main(): void {
     presets.setViews(config.views);
     presets.setSpawn(config.spawn);
 
-    // 6) Glide to the spawn view.
-    if (config.spawn) goToPose(config.spawn, false);
+    // 6) Snap to the spawn view (instant — the config defines the start).
+    if (config.spawn) goToPose(config.spawn, true);
   }
 
   /** Assemble the current app state into a config and download it. */
@@ -794,10 +642,16 @@ function main(): void {
         name: sceneInfo.name,
         size: sceneInfo.size,
       },
-      world: { scale: settings.world.scale },
+      world: {
+        scale: settings.world.scale,
+        showGrid: settings.world.showGrid,
+        showPivotMarker: settings.world.showPivotMarker,
+      },
       model,
       camera,
+      mode: controls.mode,
       spawn: presets.getSpawn(),
+      showBoxes: settings.boxes.showBoxes,
       views: presets.getViews(),
       boxes,
     });
@@ -820,7 +674,10 @@ function main(): void {
       const info = await viewer.loadSplat(file, (f) =>
         hud.setProgress(0.03 + f * 0.97, `Decoding ${file.name}…`),
       );
-      autoFitCamera(viewer.camera, info.bbox);
+      // Align the model to the ground and frame the content (ignores strays)
+      viewer.alignGround();
+      const contentBox = viewer.contentBoxInWorld();
+      if (contentBox) autoFitCamera(viewer.camera, contentBox);
       controls.syncFromCamera();
       controls.setMode("fly");
       // Boxes/views were placed for the previous scene; the new floor is
@@ -830,8 +687,8 @@ function main(): void {
       panel.setBoxCount(0);
       presets.setViews([]);
       presets.setSpawn(null);
-      // A new model starts as-loaded (pivot at its content center).
-      syncModelPanel();
+      // Capture the spawn view — the frame-model pose (auto, key 0).
+      presets.captureSpawn();
       clampPlayerToScene();
 
       sceneInfo = { name: info.fileName, size: file.size };

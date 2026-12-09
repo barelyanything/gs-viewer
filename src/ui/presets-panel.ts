@@ -18,7 +18,7 @@ export interface PresetsPanelEvents {
   onApply: (pose: ConfigSpawn, source: "view" | "spawn") => void;
   /** Build + download the config file from current app state. */
   onSaveConfig: () => void;
-  /** True while other tools own the input (editor, measure) — keys do nothing. */
+  /** True while the editor owns the input — keys do nothing. */
   isDisabled: () => boolean;
 }
 
@@ -36,18 +36,21 @@ export class PresetsPanel {
   private nextId = 1;
   private disposed = false;
 
-  private readonly spawnLabel: HTMLElement;
-  private readonly spawnGo: HTMLButtonElement;
   private readonly listEl: HTMLElement;
 
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       return;
     }
-    const m = /^Digit([1-9])$/.exec(e.code);
+    const m = /^Digit([0-9])$/.exec(e.code);
     if (!m || e.repeat) return;
     if (this.events.isDisabled()) return;
-    const view = this.views[parseInt(m[1], 10) - 1];
+    const n = parseInt(m[1], 10);
+    if (n === 0) {
+      if (this.spawn) this.events.onApply(this.spawn, "spawn");
+      return;
+    }
+    const view = this.views[n - 1];
     if (view) this.applyView(view);
   };
 
@@ -57,27 +60,9 @@ export class PresetsPanel {
     this.host = el("div", "views");
 
     // Spawn row.
-    const spawnBox = el("div", "vsection");
-    spawnBox.append(label("Spawn view"));
-    const spawnRow = el("div", "spawnrow");
-    this.spawnLabel = el("span", "spawnval");
-    this.spawnLabel.textContent = "—";
-    const spawnCap = el("button", "btn ghost");
-    spawnCap.textContent = "Capture";
-    spawnCap.addEventListener("click", () => this.captureSpawn());
-    this.spawnGo = el<HTMLButtonElement>("button", "btn ghost");
-    this.spawnGo.textContent = "Go";
-    this.spawnGo.disabled = true;
-    this.spawnGo.addEventListener("click", () => {
-      if (this.spawn) this.events.onApply(this.spawn, "spawn");
-    });
-    spawnRow.append(this.spawnLabel, spawnCap, this.spawnGo);
-    spawnBox.append(spawnRow);
-    this.host.append(spawnBox);
-
-    // Views list.
+    // Views list — the spawn view is the first entry (key 0).
     const listBox = el("div", "vsection");
-    listBox.append(label("Views (keys 1–9 jump)"));
+    listBox.append(label("Views (keys 0–9 jump)"));
     const captureBtn = el("button", "btn");
     captureBtn.textContent = "Capture view";
     captureBtn.addEventListener("click", () => this.captureView());
@@ -98,7 +83,6 @@ export class PresetsPanel {
 
     window.addEventListener("keydown", this.onKey);
     this.renderViews();
-    this.renderSpawn();
   }
 
   // -------------------------------------------------------------- pose API
@@ -125,7 +109,7 @@ export class PresetsPanel {
 
   setSpawn(spawn: ConfigSpawn | null): void {
     this.spawn = spawn ? { ...spawn, pos: [...spawn.pos] } : null;
-    this.renderSpawn();
+    this.renderViews();
   }
 
   getSpawn(): ConfigSpawn | null {
@@ -166,29 +150,38 @@ export class PresetsPanel {
     this.renderViews();
   }
 
-  private captureSpawn(): void {
+  /** Capture the current camera pose as the spawn view (auto — first entry). */
+  captureSpawn(): void {
     this.spawn = { ...this.events.getPose(), pos: [...this.events.getPose().pos] };
-    this.renderSpawn();
+    this.renderViews();
   }
 
   // --------------------------------------------------------------- render
 
-  private renderSpawn(): void {
-    if (this.spawn) {
-      const [x, y, z] = this.spawn.pos;
-      this.spawnLabel.textContent = `${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)} m · ${this.spawn.lensMm.toFixed(0)}mm`;
-    } else {
-      this.spawnLabel.textContent = "—";
-    }
-    this.spawnGo.disabled = this.spawn === null;
-  }
-
   private renderViews(): void {
     this.listEl.replaceChildren();
+
+    // Spawn row — key 0 — first in the list.
+    if (this.spawn) {
+      const row = el("div", "vrow spawn");
+      const key = el("span", "vkey");
+      key.textContent = "0";
+      const name = el("span", "vname");
+      name.textContent = "spawn";
+      const apply = el("button", "vbtn");
+      apply.textContent = "Go";
+      apply.setAttribute("aria-label", "Go to spawn");
+      apply.addEventListener("click", () => this.events.onApply(this.spawn!, "spawn"));
+      row.append(key, name, apply);
+      this.listEl.append(row);
+    }
+
     if (this.views.length === 0) {
-      const empty = el("div", "hint");
-      empty.textContent = "no views yet — capture the current camera pose";
-      this.listEl.append(empty);
+      if (!this.spawn) {
+        const empty = el("div", "hint");
+        empty.textContent = "no views yet — capture the current camera pose";
+        this.listEl.append(empty);
+      }
       return;
     }
     this.views.forEach((view, i) => {
