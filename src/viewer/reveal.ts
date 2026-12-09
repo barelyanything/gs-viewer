@@ -6,24 +6,19 @@
  * eases the last few percent into its framed pose. The whole thing reads as
  * one cinematic entrance: the environment "appears" around the viewer.
  *
- * Three channels, each on its own rate so they don't march in lockstep
- * (which would look mechanical):
+ * The main visual effect is a **screen-space fade from black**: a DOM overlay
+ * that starts fully opaque and fades out over the reveal duration. This is
+ * much more noticeable than trying to modulate the splat opacity (which gets
+ * compensated for by the shader's alpha adjustment).
  *
+ * Secondary channels (opacity, falloff, camera) add subtle refinements:
  *   - opacity  0 → 1        (ease-out: appears quickly, then settles)
  *   - focus    soft → sharp  (ease-out: the haze clears and snaps sharp)
  *   - camera   pull → 0      (ease-in-out: a slow, subtle settle)
  *
- * The "focus" channel drives the renderer's Gaussian `falloff`: a low value
- * makes every splat a flat, soft-edged blob (an out-of-focus haze), and
- * easing it back to 1 restores the sharp, defined Gaussian. (`blurAmount`
- * was considered first, but it is cancelled out by the shader's alpha
- * compensation, so it produces almost no visible change.)
- *
  * The controller only *reports* the values; the app supplies the sinks
- * that write them (splat opacity, renderer falloff, a temporary camera
- * offset), so this module stays decoupled from the scene graph and the
- * movement controller. When idle it is a no-op, leaving the scene at its
- * normal (fully opaque, sharp) state.
+ * that write them, so this module stays decoupled from the scene graph and
+ * the movement controller.
  */
 
 /** Cubic ease-out: fast start, soft landing. */
@@ -42,6 +37,8 @@ function clamp01(v: number): number {
 }
 
 export interface RevealSinks {
+  /** Screen-space overlay opacity (1 = fully opaque/black, 0 = transparent). */
+  setOverlay: (v: number) => void;
   setOpacity: (v: number) => void;
   /**
    * Gaussian kernel falloff (0 = flat/soft blobs, 1 = normal sharp Gaussian).
@@ -107,6 +104,7 @@ export class RevealController {
   start(sinks: RevealSinks): void {
     this.t = 0;
     this.active = true;
+    sinks.setOverlay(1);
     sinks.setOpacity(0);
     sinks.setFalloff(this.opts.softFalloff);
     sinks.setCameraPull(this.opts.cameraPull);
@@ -119,6 +117,7 @@ export class RevealController {
   skip(sinks: RevealSinks): void {
     this.active = false;
     this.t = 1;
+    sinks.setOverlay(0);
     sinks.setOpacity(1);
     sinks.setFalloff(1);
     sinks.setCameraPull(0);
@@ -134,12 +133,13 @@ export class RevealController {
     this.t = Math.min(1, this.t + dt / this.opts.duration);
     const raw = this.t;
 
-    // Opacity eases out (appears quickly), focus eases out (snaps sharp),
-    // camera eases in-out (a slow settle). Slightly different rates per
-    // channel keep the motion from looking like a single slider.
-    const opacity = easeOut(clamp01(raw / 0.85));
+    // The screen-space overlay eases out (appears quickly), focus eases out
+    // (snaps sharp), camera eases in-out (a slow settle). Slightly different
+    // rates per channel keep the motion from looking like a single slider.
+    const overlay = easeOut(clamp01(raw / 0.85));
     const focus = easeOut(clamp01(raw / 0.9));
-    sinks.setOpacity(opacity);
+    sinks.setOverlay(1 - overlay);
+    sinks.setOpacity(easeOut(clamp01(raw / 0.85)));
     // The falloff eases from the soft start up to the normal sharp value.
     sinks.setFalloff(
       this.opts.softFalloff + (1 - this.opts.softFalloff) * focus,

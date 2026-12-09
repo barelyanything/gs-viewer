@@ -20,6 +20,8 @@ export interface SettingsPanelEvents {
   onToggleEdit?: () => void;
   /** Fired when the panel is opened (main uses it to release pointer lock). */
   onOpen?: () => void;
+  /** Replay the on-load materialization animation. */
+  onReplayReveal?: () => void;
 }
 
 /**
@@ -119,6 +121,8 @@ export class SettingsPanel {
       this.ghostField(),
       this.sectionLabel("Boxes"),
       this.boxButtons(),
+      this.sectionLabel("Reveal"),
+      this.revealButton(),
     );
 
     this.bodyPreset = el("div", "body");
@@ -446,6 +450,18 @@ export class SettingsPanel {
       "Keyboard (walk/fly): B insert · F pick up/drop · H/J thickness · I/O height · K/L width · ,/. rotate · Del delete · Tab free-cursor edit.";
     this.boxCount = el("span", "boxcount");
     wrap.append(row1, note, this.boxCount);
+    return wrap;
+  }
+
+  private revealButton(): HTMLElement {
+    const wrap = el("div", "boxtools");
+    const row = el("div", "btnrow");
+    const btn = el("button", "btn");
+    btn.textContent = "Replay reveal";
+    btn.title = "Replay the on-load materialization animation";
+    btn.addEventListener("click", () => this.events.onReplayReveal?.());
+    row.append(btn);
+    wrap.append(row);
     return wrap;
   }
 

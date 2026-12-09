@@ -140,17 +140,25 @@ function main(): void {
    * The materialization reveal: the scene fades in from a dark, out-of-focus
    * haze and snaps into sharpness while the camera eases into its framed pose.
    *
-   * The sinks write the three channels directly. The camera offset is applied
-   * after the movement controller has written the pose, so it rides on top of
-   * the player's position and eases back to zero — the controller never sees
-   * it and keeps full control the moment the reveal ends.
+   * The main visual effect is a screen-space fade from black: a DOM overlay
+   * that starts fully opaque and fades out over the reveal. This is much more
+   * noticeable than trying to modulate the splat opacity (which gets
+   * compensated for by the shader's alpha adjustment).
    */
+  const revealOverlay = document.createElement("div");
+  revealOverlay.style.cssText =
+    "position:fixed;inset:0;background:#000;pointer-events:none;opacity:0;transition:none;z-index:9999;";
+  document.body.appendChild(revealOverlay);
+
   const reveal = new RevealController({
     duration: 2.6,
     softFalloff: 0.15,
     cameraPull: 0.06,
   });
   const revealSinks: RevealSinks = {
+    setOverlay: (v) => {
+      revealOverlay.style.opacity = String(v);
+    },
     setOpacity: (v) => {
       const mesh = viewer.splatMesh;
       if (mesh) mesh.opacity = v;
@@ -215,6 +223,9 @@ function main(): void {
       // Opening the panel is an explicit action — hand control back to the
       // user instead of holding the reveal hostage.
       if (reveal.isActive) reveal.skip(revealSinks);
+    },
+    onReplayReveal: () => {
+      startReveal();
     },
   });
 
