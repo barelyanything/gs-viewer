@@ -21,6 +21,7 @@ import {
   type WorldSettings,
 } from "./viewer/app-settings";
 import { hFovFromLens } from "./viewer/camera";
+import { RevealController, type RevealSinks } from "./viewer/reveal";
 import {
   buildConfig,
   configFileName,
@@ -133,6 +134,47 @@ function main(): void {
       6000,
     );
 
+  // ------------------------------------------------------------- on-load reveal
+
+  /**
+   * The materialization reveal: the scene fades in from a dark, out-of-focus
+   * haze and snaps into sharpness while the camera eases into its framed pose.
+   *
+   * The sinks write the three channels directly. The camera offset is applied
+   * after the movement controller has written the pose, so it rides on top of
+   * the player's position and eases back to zero — the controller never sees
+   * it and keeps full control the moment the reveal ends.
+   */
+  const reveal = new RevealController({
+    duration: 2.6,
+    softFalloff: 0.15,
+    cameraPull: 0.06,
+  });
+  const revealSinks: RevealSinks = {
+    setOpacity: (v) => {
+      const mesh = viewer.splatMesh;
+      if (mesh) mesh.opacity = v;
+    },
+    setFalloff: (v) => {
+      viewer.spark.falloff = v;
+    },
+    setCameraPull: (fraction) => {
+      if (fraction === 0) return;
+      const box = viewer.contentBoxInWorld();
+      const extent = box ? box.getSize(new THREE.Vector3()).length() : 0;
+      if (extent === 0) return;
+      // Backward along the camera's local +Z (the camera looks down -Z).
+      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(viewer.camera.quaternion);
+      viewer.camera.position.addScaledVector(back, fraction * extent);
+    },
+  };
+
+  /** Start the reveal once the scene is fully set up (model + config applied). */
+  function startReveal(): void {
+    if (!viewer.splatMesh) return;
+    reveal.start(revealSinks);
+  }
+
   const drop = new FileDrop(hud.dropZone);
   drop.onUnsupported = (name) =>
     hud.toast(
@@ -170,6 +212,9 @@ function main(): void {
     onToggleEdit: () => editor.toggle(),
     onOpen: () => {
       if (document.pointerLockElement) document.exitPointerLock();
+      // Opening the panel is an explicit action — hand control back to the
+      // user instead of holding the reveal hostage.
+      if (reveal.isActive) reveal.skip(revealSinks);
     },
   });
 
@@ -294,6 +339,7 @@ function main(): void {
     editor,
     boxes: boxManager,
     presets,
+    reveal,
     applySettings,
     getSettings: () => settings,
     saveConfig,
@@ -705,6 +751,9 @@ function main(): void {
 
       // Apply a config that arrived before this file (same-time drop works).
       tryApplyPending();
+
+      // The scene is set up and framed — play the materialization reveal.
+      startReveal();
     } catch (err) {
       console.error(err);
       const message = err instanceof Error ? err.message : String(err);
@@ -731,6 +780,10 @@ function main(): void {
     last = time;
     if (camTransition) stepCamTransition(time);
     controls.update(dt);
+    // The reveal rides on top of the controller's pose: it writes the
+    // opacity/falloff/camera-offset sinks after the controller has placed the
+    // camera, then the scene renders.
+    reveal.update(dt, revealSinks);
     editor.update(dt);
     viewer.render();
     hud.tickFps(dt);
