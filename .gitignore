@@ -25,3 +25,8 @@ dist-ssr
 
 # Generated test fixture (regenerate with: npm run gen:test-ply)
 public/test/room.ply
+
+# Sample scene (large binary — not committed)
+public/test/scene-fullres.ply
+public/test/scene-fullres.spz
+public/test/scene-fullres.gs.json

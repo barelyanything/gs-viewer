@@ -15,6 +15,7 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
+    "@playcanvas/splat-transform": "^3.13.1",
     "@sparkjsdev/spark": "^2.4.0",
     "three": "^0.187.0"
   }
