@@ -36,7 +36,7 @@ npm run preview    # serve the production build
 | Arrow keys | Rotate the camera (look up/down/left/right) |
 | P | Toggle fly ↔ walk |
 | E / Q | Up / down (fly) |
-| Shift | Sprint |
+| Shift | Sprint — or speed up box resize/rotate |
 | Ctrl | Crouch (walk) |
 | Space | Jump (walk) |
 | B | Insert a box (at the crosshair) |

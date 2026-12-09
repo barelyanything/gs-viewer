@@ -309,7 +309,9 @@ export class BoxEditor {
     if (this.selectedId !== null) {
       const box = this.boxes.get(this.selectedId);
       if (box) {
-        const rate = RESIZE_RATE_M_PER_S / this.metersPerUnit(); // scene units/s
+        // Shift speeds up the modification (resize + rotate)
+        const fast = this.keys["ShiftLeft"] || this.keys["ShiftRight"];
+        const rate = (RESIZE_RATE_M_PER_S * (fast ? 4 : 1)) / this.metersPerUnit(); // scene units/s
         const min = MIN_SIZE_M / this.metersPerUnit();
         let changed = false;
         if (this.keys["KeyH"]) { box.size.z += rate * dt; changed = true; }
@@ -327,7 +329,7 @@ export class BoxEditor {
           }
           this.boxes.syncVisual(box);
         }
-        const rotRate = (75 * Math.PI) / 180; // 75°/s
+        const rotRate = ((75 * Math.PI) / 180) * (fast ? 3 : 1); // 75°/s (faster with Shift)
         if (this.keys["Comma"]) {
           box.rotY -= rotRate * dt;
           this.boxes.syncVisual(box);
