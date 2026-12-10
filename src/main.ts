@@ -450,21 +450,25 @@ function main(): void {
 
   /** Re-check a stored config once the scene is loaded. */
   function tryApplyPending(): void {
-    if (!pendingConfig || !sceneInfo) return;
-    const match = configMatchesScene(pendingConfig, sceneInfo);
+    // Capture the config in a local before it can be cleared below. We must
+    // keep a reference to the object itself (not just the module var): the
+    // mismatch toast reads `config.scene` *after* storePending(null) has
+    // nulled the module-level `pendingConfig`, so reading the module var there
+    // throws and aborts the load before the reveal can start (→ black scene).
+    const config = pendingConfig;
+    if (!config || !sceneInfo) return;
+    const match = configMatchesScene(config, sceneInfo);
+    applyConfig(config);
+    storePending(null);
     if (match.matched) {
-      applyConfig(pendingConfig);
-      storePending(null);
       hud.toast(
         `Loaded ${sceneInfo.name} + applied saved config`,
         "ok",
         5000,
       );
     } else {
-      applyConfig(pendingConfig);
-      storePending(null);
       hud.toast(
-        `Saved for ${formatBytes(pendingConfig.scene.size)} (${pendingConfig.scene.name}), but ${formatBytes(sceneInfo.size)} is loaded — applied anyway`,
+        `Saved for ${formatBytes(config.scene.size)} (${config.scene.name}), but ${formatBytes(sceneInfo.size)} is loaded — applied anyway`,
         "info",
         6000,
       );
