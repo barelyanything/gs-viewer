@@ -139,7 +139,7 @@ function main(): void {
   /**
    * The materialization wave: the scene assembles out of a haze of pale,
    * sparse points that fill in color and density as a wave rolls outward from
-   * the viewer, while the camera eases into its framed pose.
+   * the viewer. The camera stays put; only the splats animate.
    *
    * The effect lives in the splat vertex shader (see `wave-shader.ts`): each
    * splat's color is desaturated and faded by a smoothstep band whose radius
@@ -148,7 +148,6 @@ function main(): void {
   const reveal = new RevealController({
     duration: 2.6,
     softness: 0.35,
-    cameraPull: 0.06,
     maxRadius: 1.2,
   });
   const revealSinks: RevealSinks = {
@@ -158,15 +157,6 @@ function main(): void {
       const box = viewer.contentBoxInWorld();
       const extent = box ? box.getSize(new THREE.Vector3()).length() : 0;
       viewer.setWave(radius * extent, softness * extent, white);
-    },
-    setCameraPull: (fraction) => {
-      if (fraction === 0) return;
-      const box = viewer.contentBoxInWorld();
-      const extent = box ? box.getSize(new THREE.Vector3()).length() : 0;
-      if (extent === 0) return;
-      // Backward along the camera's local +Z (the camera looks down -Z).
-      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(viewer.camera.quaternion);
-      viewer.camera.position.addScaledVector(back, fraction * extent);
     },
   };
 
