@@ -1,3 +1,4 @@
+import type { MoveMode } from "../movement/fps-controller";
 import type { ConfigSpawn, ConfigView } from "../viewer/config";
 
 /**
@@ -18,6 +19,10 @@ export interface PresetsPanelEvents {
   onApply: (pose: ConfigSpawn, source: "view" | "spawn") => void;
   /** Build + download the config file from current app state. */
   onSaveConfig: () => void;
+  /** Switch the movement mode (same as P). */
+  onMoveMode: (mode: MoveMode) => void;
+  /** The spawn was captured from the current pose ("Set spawn" button). */
+  onSpawnCaptured?: () => void;
   /** True while the editor owns the input — keys do nothing. */
   isDisabled: () => boolean;
 }
@@ -37,6 +42,8 @@ export class PresetsPanel {
   private disposed = false;
 
   private readonly listEl: HTMLElement;
+  private readonly walkBtn: HTMLElement;
+  private readonly flyBtn: HTMLElement;
 
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
@@ -59,7 +66,27 @@ export class PresetsPanel {
 
     this.host = el("div", "views");
 
-    // Spawn row.
+    // Movement — the walk/fly switch (same as P) + set the spawn pose.
+    const moveBox = el("div", "vsection");
+    moveBox.append(label("Movement (P)"));
+    const moveRow = el("div", "btnrow");
+    this.walkBtn = el("button", "btn ghost");
+    this.walkBtn.textContent = "walk";
+    this.walkBtn.addEventListener("click", () => this.events.onMoveMode("walk"));
+    this.flyBtn = el("button", "btn ghost");
+    this.flyBtn.textContent = "fly";
+    this.flyBtn.addEventListener("click", () => this.events.onMoveMode("fly"));
+    const setSpawn = el("button", "btn ghost");
+    setSpawn.textContent = "Set spawn";
+    setSpawn.title = "Save the current pose as the spawn view (key 0)";
+    setSpawn.addEventListener("click", () => {
+      this.captureSpawn();
+      this.events.onSpawnCaptured?.();
+    });
+    moveRow.append(this.walkBtn, this.flyBtn, setSpawn);
+    moveBox.append(moveRow);
+    this.host.append(moveBox);
+
     // Views list — the spawn view is the first entry (key 0).
     const listBox = el("div", "vsection");
     listBox.append(label("Views (keys 0–9 jump)"));
@@ -86,6 +113,12 @@ export class PresetsPanel {
   }
 
   // -------------------------------------------------------------- pose API
+
+  /** Reflect the current movement mode in the walk/fly buttons. */
+  setMoveMode(mode: MoveMode): void {
+    this.walkBtn.classList.toggle("on", mode === "walk");
+    this.flyBtn.classList.toggle("on", mode === "fly");
+  }
 
   /** Replace the view list (config apply). */
   setViews(views: ConfigView[]): void {

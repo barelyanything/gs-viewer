@@ -36,6 +36,12 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 export class BoxEditor {
   active = false;
+  /**
+   * App-level gate: box tooling is an edit-mode feature. When false every
+   * box key (B/F/resize/rotate/Tabs/Esc) and mouse pick is inert; the app
+   * also calls exit() before switching away, so no half-open state lingers.
+   */
+  enabled = true;
 
   onModeChange?: (active: boolean) => void;
   /** Boxes added/removed — the settings panel keeps its count in sync. */
@@ -112,12 +118,13 @@ export class BoxEditor {
   }
 
   toggle(): void {
+    if (!this.enabled) return;
     if (this.active) this.exit();
     else this.enter();
   }
 
   enter(): void {
-    if (this.active) return;
+    if (!this.enabled || this.active) return;
     this.active = true;
     this.placedInSession = false;
     this.select(null);
@@ -169,6 +176,7 @@ export class BoxEditor {
 
   /** Spawn a standardized 50 cm cube on the ground at the crosshair. */
   addBox(): void {
+    if (!this.enabled) return;
     this.drop();
     const u = 1 / this.metersPerUnit();
     const size = SPAWN_SIZE_M * u;
@@ -259,6 +267,7 @@ export class BoxEditor {
    *   - walk/fly: pick up the box (it rides in front of the player), or drop it.
    */
   interact(): void {
+    if (!this.enabled) return;
     if (this.active) {
       this.selectHovered();
       return;
@@ -306,6 +315,7 @@ export class BoxEditor {
   /** Per-frame update — the carried box keeps its relative offset; the
    *  selected box resizes/rotates steplessly while its keys are held. */
   update(dt: number): void {
+    if (!this.enabled) return;
     if (this.selectedId !== null) {
       const box = this.boxes.get(this.selectedId);
       if (box) {
@@ -381,7 +391,7 @@ export class BoxEditor {
   // ---------------------------------------------------------------- events
 
   private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.active) return;
+    if (!this.enabled || !this.active) return;
     this.setNdc(e);
     this.raycaster.setFromCamera(this.ndc, this.viewer.camera);
 
@@ -420,7 +430,7 @@ export class BoxEditor {
   };
 
   private readonly onMouseDown = (e: MouseEvent): void => {
-    if (!this.active || e.target !== this.canvas || e.button !== 0) return;
+    if (!this.enabled || !this.active || e.target !== this.canvas || e.button !== 0) return;
     const pick = this.pickAt(e);
     if (pick) {
       this.select(pick.box.id);
@@ -436,7 +446,7 @@ export class BoxEditor {
   };
 
   private readonly onDblClick = (e: MouseEvent): void => {
-    if (!this.active || e.target !== this.canvas) return;
+    if (!this.enabled || !this.active || e.target !== this.canvas) return;
     const pick = this.pickAt(e);
     if (pick) {
       this.select(pick.box.id);
@@ -457,6 +467,7 @@ export class BoxEditor {
     }
     this.keys[e.code] = true;
     if (e.repeat) return;
+    if (!this.enabled) return; // view mode: no box keys, and no preventDefault
     switch (e.code) {
       // Box-editing keys — work in any mode (walk/fly included), and never
       // conflict with walking keys.

@@ -114,6 +114,11 @@ export class FpsController {
    */
   lockEnabled = true;
   /**
+   * Gate on the P (walk/fly) switch. The app disables it in view mode —
+   * choosing how to move is an editing decision, baked into the config.
+   */
+  modeSwitchEnabled = true;
+  /**
    * Editor mode: apply mouse look without pointer lock (the editor needs a
    * free cursor for its gizmos). Only honored while the pointer is over the
    * canvas, so panel hovers don't spin the view.
@@ -133,6 +138,8 @@ export class FpsController {
 
   onLockChange?: (locked: boolean) => void;
   onModeChange?: (mode: MoveMode) => void;
+  /** Fires when P was pressed but the switch is gated (view mode). */
+  onSwitchBlocked?: () => void;
 
   private readonly camera: THREE.PerspectiveCamera;
   private readonly canvas: HTMLCanvasElement;
@@ -147,7 +154,11 @@ export class FpsController {
       return;
     }
     if (e.code === "KeyP" && !e.repeat) {
-      this.setMode(this.mode === "walk" ? "fly" : "walk");
+      if (this.modeSwitchEnabled) {
+        this.setMode(this.mode === "walk" ? "fly" : "walk");
+      } else {
+        this.onSwitchBlocked?.();
+      }
     }
     this.keys[e.code] = true;
   };

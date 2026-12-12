@@ -10,22 +10,25 @@ web
 [A single person (Brian) who walks around phone-captured Gaussian-splat scans (e.g. a room) in a browser and needs to configure the scene so it's usable: align the model, set world scale, place walkable boxes, and save the setup as a per-scene config file.]
 
 ## Product Purpose
-[A first-person Gaussian-splat viewer. The user drops a `.ply`/`.sog`/`.spz`/`.splat`/`.ksplat` file; the app renders it, lets the user rotate/scale/reposition the model into a usable pose, and walk or fly through it. Success = the user can configure a real scene quickly and confidently, then save it and restore it later.]
+[A first-person Gaussian-splat viewer with two modes on one static page. **View** (default) renders a *configured* scene — a splat file plus its `.gs.json` config — and walks it; it renders nothing until the config is present. **Edit** (`?edit` URL param, or the mode pill) is the authoring tool: place/flip the model, draw boxes, set spawn, save the whole setup as the config. Success = the user can configure a real scene quickly and confidently, save it, and then walk it in view mode — or share both files with anyone who can.]
 
 ## Positioning
-[It is the "configure this 3DGS scene into a walkable space" tool — not a general 3D viewer. The model-transform + per-scene config + walk/fly modes are the mechanism.]
+[It is the "configure this 3DGS scene into a walkable space, then walk it" tool — not a general 3D viewer. The model-transform + per-scene config + walk/fly modes are the mechanism; the view/edit split makes "finished scene" and "building one" two different experiences of the same page.]
 
 ## Operating Context
 [Local-first, no server: a static site served by `npm run dev` / `npm run preview`. Files are dropped in-browser (drag & drop); no upload. Configs are downloaded as `.gs.json` files and re-dropped later to restore the setup. Everything persists only to `localStorage` / `sessionStorage` / the downloaded file.]
 
 ## Capabilities and Constraints
+- Two app modes: **view** (default) renders only *configured* scenes — a splat dropped without its `.gs.json` is accepted but never rendered; the card holds it until the config arrives (or the user switches to edit, which renders it). **Edit** exposes all tooling and requires no config.
+- Mode is URL-selected (`?edit` query param; back/forward + mode pill switch it) — the whole app stays a single static page for GitHub Pages.
 - Render `.ply`/`.sog`/`.spz`/`.splat`/`.ksplat` (SH-aware, via `@sparkjsdev/spark`).
-- Per-model transform (Pivot/Position/Rotation/Scale) about a repositionable pivot, marker + "Align ground" / "Frame model" / "Reset" / "Center pivot" / click-to-place-pivot.
+- Per-model pivot (meters): type values, click the scene to place it, or "Center pivot" / "Reset" / "Frame model" / "Align ground" actions. (Rotation/scale live only in the config file — not exposed in the UI.)
+- Explicit 180° flip, **no auto-flip**: models render exactly as exported; the flip checkbox (View tab) saves to the config. Configs without a flip field parse as flipped, so pre-flip configs keep their look.
 - Fixed ground plane at y=0 (never moves; the model is positioned to align).
-- Fly mode (default, free flight toward aim) + walk mode (gravity, crouch, jump, sprint, collision).
-- Box editor (Tab): walls/floors as colliders; ghost toggle; sample box set.
-- Camera presets (named views, spawn, keys 1–9) + config save/load matched by exact file size (warn-but-apply on mismatch).
-- Settings panel: Camera / World / Model / Boxes / Views tabs.
+- Fly mode (free flight toward aim) + walk mode (gravity, crouch, jump, sprint, collision); the mode switch is an edit-only action (P key, or Preset-tab buttons), and the config's mode is what view mode uses (walk if unset).
+- Box editor (Tab, edit-only): walls/floors as colliders; ghost toggle; sample box set.
+- Camera presets (keys 0–9 jump in both modes; capture/spawn in edit) + config save/load matched by exact file size (warn-but-apply on mismatch).
+- Settings panel (edit-only, gear ⚙): Avatar / View / Model / Preset tabs.
 - Constraint: the splat is never rescaled — world scale is interpretive (meters per scene unit). No auto-fit defaults for a specific model; keep the as-loaded default.
 
 ## Brand Commitments
@@ -37,6 +40,8 @@ web
 ## Product Principles
 - Local-first: files never leave the browser.
 - The model is positioned to the ground, never the ground to the model.
+- No guessing: models render as exported; orientation (flip) and movement mode are explicit, per-scene, saved in the config.
+- View mode is a finished product: it asks for the config, and a scene without one is not a scene.
 - Configure first, save second, restore anywhere.
 - A new user should understand the app in under a minute.
 

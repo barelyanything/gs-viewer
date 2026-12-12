@@ -10,6 +10,23 @@ import type {
 const SENS_BASE = 0.0022;
 const LENS_PRESETS_MM = [14, 16, 20, 24, 28, 35, 50, 85];
 
+/**
+ * The Model tab's view of the pivot (per-scene, not part of AppSettings):
+ * in meters — the config's unit — with the app converting to scene units.
+ * (Rotation/scale are not exposed here; they live in the config file.)
+ */
+export interface ModelUi {
+  pivot: [number, number, number];
+}
+
+/** A vec3 patch; `undefined` axes are left unchanged. */
+export type Vec3Patch = [number | undefined, number | undefined, number | undefined];
+
+export interface ModelPatch {
+  /** Pivot in meters. */
+  pivot?: Vec3Patch;
+}
+
 export interface SettingsPanelEvents {
   onCamera: (patch: Partial<CameraSettings>) => void;
   onWorld: (patch: Partial<WorldSettings>) => void;
@@ -22,6 +39,18 @@ export interface SettingsPanelEvents {
   onOpen?: () => void;
   /** Replay the on-load materialization animation. */
   onReplayReveal?: () => void;
+  /** Model-tab field commit (pivot, meters). */
+  onModel: (patch: ModelPatch) => void;
+  /** Toggle the click-to-place-pivot mode (Model tab). */
+  onModelPivotPick: () => void;
+  onModelCenterPivot: () => void;
+  onModelAlignGround: () => void;
+  onModelFrame: () => void;
+  onModelReset: () => void;
+}
+
+function formatNum(v: number): string {
+  return String(parseFloat(v.toPrecision(6)));
 }
 
 /**
@@ -35,10 +64,14 @@ export class SettingsPanel {
   open = false;
 
   private readonly events: SettingsPanelEvents;
+  private readonly gear: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly bodyCamera: HTMLElement;
   private readonly bodyView: HTMLElement;
+  private readonly bodyModel: HTMLElement;
   private readonly bodyPreset: HTMLElement;
+  /** Whether the click-to-place-pivot mode is armed (button state). */
+  private modelPicking = false;
   // Assigned inside build helpers called from the constructor.
   private lensInput!: HTMLInputElement;
   private fovInput!: HTMLInputElement;
@@ -53,6 +86,9 @@ export class SettingsPanel {
   private boxCount!: HTMLElement;
   private gridInput!: HTMLInputElement;
   private markerInput!: HTMLInputElement;
+  private flipInput!: HTMLInputElement;
+  private modelPivotInputs!: HTMLInputElement[];
+  private modelPickButton!: HTMLElement;
   private readonly presetButtons: { mm: number; el: HTMLElement }[] = [];
   private disposed = false;
 
@@ -65,11 +101,11 @@ export class SettingsPanel {
   constructor(root: HTMLElement, initial: AppSettings, events: SettingsPanelEvents) {
     this.events = events;
 
-    const gear = el("button", "gear");
-    gear.id = "gear";
-    gear.textContent = "⚙";
-    gear.setAttribute("aria-label", "Settings");
-    gear.addEventListener("click", () => this.setOpen(!this.open));
+    this.gear = el("button", "gear");
+    this.gear.id = "gear";
+    this.gear.textContent = "⚙";
+    this.gear.setAttribute("aria-label", "Settings");
+    this.gear.addEventListener("click", () => this.setOpen(!this.open));
 
     this.panel = el("div", "settings");
     this.panel.id = "settings";
@@ -88,12 +124,15 @@ export class SettingsPanel {
     tabCamera.textContent = "Avatar";
     const tabView = el("button", "tab");
     tabView.textContent = "View";
+    const tabModel = el("button", "tab");
+    tabModel.textContent = "Model";
     const tabPreset = el("button", "tab");
     tabPreset.textContent = "Preset";
     tabCamera.addEventListener("click", () => this.switchTab("camera"));
     tabView.addEventListener("click", () => this.switchTab("view"));
+    tabModel.addEventListener("click", () => this.switchTab("model"));
     tabPreset.addEventListener("click", () => this.switchTab("preset"));
-    tabs.append(tabCamera, tabView, tabPreset);
+    tabs.append(tabCamera, tabView, tabModel, tabPreset);
 
     this.bodyCamera = el("div", "body on");
     this.bodyCamera.append(
@@ -119,10 +158,27 @@ export class SettingsPanel {
       this.markerField(),
       this.gridField(),
       this.ghostField(),
+      this.sectionLabel("Orientation"),
+      this.flipField(),
       this.sectionLabel("Boxes"),
       this.boxButtons(),
       this.sectionLabel("Reveal"),
       this.revealButton(),
+    );
+
+    this.bodyModel = el("div", "body");
+    this.bodyModel.append(
+      this.sectionLabel("Model"),
+      this.modelButtons(),
+      this.vec3Field(
+        "Pivot",
+        "m",
+        (inputs) => {
+          this.modelPivotInputs = inputs;
+        },
+        (v) => this.events.onModel({ pivot: v }),
+        "Rotation and scale act about the pivot. Rotation/scale themselves live in the config file.",
+      ),
     );
 
     this.bodyPreset = el("div", "body");
@@ -132,12 +188,23 @@ export class SettingsPanel {
       tabs,
       this.bodyCamera,
       this.bodyView,
+      this.bodyModel,
       this.bodyPreset,
     );
-    root.append(gear, this.panel);
+    root.append(this.gear, this.panel);
 
     window.addEventListener("keydown", this.onKey);
     this.sync(initial);
+  }
+
+  /**
+   * Show/hide the whole panel + gear. View mode hides it (all of this is
+   * configuration); edit mode shows it. The open state is preserved.
+   */
+  setVisible(visible: boolean): void {
+    this.gear.style.display = visible ? "" : "none";
+    this.panel.style.display = visible ? "" : "none";
+    if (!visible) this.open = false;
   }
 
   setOpen(open: boolean): void {
@@ -147,9 +214,10 @@ export class SettingsPanel {
     if (open) this.events.onOpen?.();
   }
 
-  switchTab(tab: "camera" | "view" | "preset"): void {
+  switchTab(tab: "camera" | "view" | "model" | "preset"): void {
     this.bodyCamera.classList.toggle("on", tab === "camera");
     this.bodyView.classList.toggle("on", tab === "view");
+    this.bodyModel.classList.toggle("on", tab === "model");
     this.bodyPreset.classList.toggle("on", tab === "preset");
     for (const button of this.panel.querySelectorAll<HTMLButtonElement>(".tab")) {
       const name =
@@ -157,7 +225,9 @@ export class SettingsPanel {
           ? "Avatar"
           : tab === "view"
             ? "View"
-            : "Preset";
+            : tab === "model"
+              ? "Model"
+              : "Preset";
       button.classList.toggle("on", button.textContent === name);
     }
   }
@@ -185,8 +255,27 @@ export class SettingsPanel {
     this.sensValue.textContent = `${pct}%`;
     this.gridInput.checked = world.showGrid;
     this.markerInput.checked = world.showPivotMarker;
+    this.flipInput.checked = world.flip;
     this.ghostInput.checked = boxes.showBoxes;
     this.boxCount.textContent = String(boxCount);
+  }
+
+  /** Repopulate the Model tab (it is per-scene, not part of AppSettings). */
+  syncModel(ui: ModelUi, picking: boolean): void {
+    this.modelPivotInputs.forEach((input, i) => {
+      input.value = formatNum(ui.pivot[i]);
+    });
+    this.setModelPicking(picking);
+  }
+
+  /** Update the place-pivot button's armed state. */
+  setModelPicking(picking: boolean): void {
+    if (this.modelPicking === picking) return;
+    this.modelPicking = picking;
+    this.modelPickButton.classList.toggle("on", picking);
+    this.modelPickButton.textContent = picking
+      ? "Click the viewport to place pivot…"
+      : "Place pivot by clicking";
   }
 
   /** Update the box count badge (boxes are not part of AppSettings). */
@@ -199,8 +288,7 @@ export class SettingsPanel {
     this.disposed = true;
     window.removeEventListener("keydown", this.onKey);
     this.panel.remove();
-    const gear = document.getElementById("gear");
-    gear?.remove();
+    this.gear.remove();
   }
 
   // ------------------------------------------------------------- sub-widgets
@@ -462,6 +550,110 @@ export class SettingsPanel {
     btn.addEventListener("click", () => this.events.onReplayReveal?.());
     row.append(btn);
     wrap.append(row);
+    return wrap;
+  }
+
+  /**
+   * A field with three number inputs in a row (X/Y/Z). Each commit reports
+   * the parsed values; cleared fields come back as `undefined` and are left
+   * unchanged by the app.
+   */
+  private vec3Field(
+    text: string,
+    unit: string | null,
+    assign: (inputs: HTMLInputElement[]) => void,
+    onCommit: (v: Vec3Patch) => void,
+    hint?: string,
+  ): HTMLElement {
+    const wrap = el("div", "field");
+    wrap.append(label(text));
+    const row = el("div", "v3");
+    const inputs: HTMLInputElement[] = [];
+    for (let i = 0; i < 3; i++) {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = "any";
+      input.addEventListener("change", () => {
+        const values: Vec3Patch = inputs.map((inp) => {
+          const v = parseFloat(inp.value);
+          return Number.isNaN(v) ? undefined : v;
+        }) as Vec3Patch;
+        onCommit(values);
+      });
+      inputs.push(input);
+      row.append(input);
+    }
+    if (unit) {
+      const u = el("span", "unit");
+      u.textContent = unit;
+      row.append(u);
+    }
+    assign(inputs);
+    wrap.append(row);
+    if (hint) {
+      const note = el("div", "hint");
+      note.textContent = hint;
+      wrap.append(note);
+    }
+    return wrap;
+  }
+
+  /** Model-tab action buttons (pivot placement + placement presets). */
+  private modelButtons(): HTMLElement {
+    const row = el("div", "btnrow");
+
+    const pick = el("button", "btn");
+    pick.textContent = "Place pivot by clicking";
+    pick.addEventListener("click", () => this.events.onModelPivotPick());
+    this.modelPickButton = pick;
+
+    const center = el("button", "btn ghost");
+    center.textContent = "Center pivot";
+    center.title = "Move the pivot to the model's (robust) content center";
+    center.addEventListener("click", () => this.events.onModelCenterPivot());
+
+    const reset = el("button", "btn ghost");
+    reset.textContent = "Reset";
+    reset.title = "Back to the as-loaded orientation (identity transform, centered pivot)";
+    reset.addEventListener("click", () => this.events.onModelReset());
+
+    const frame = el("button", "btn ghost");
+    frame.textContent = "Frame model";
+    frame.title = "Fit the camera to the model content (ignores stray splats)";
+    frame.addEventListener("click", () => this.events.onModelFrame());
+
+    const align = el("button", "btn ghost");
+    align.textContent = "Align ground";
+    align.title = "Shift the model so its lowest content point sits on the ground plane (y=0)";
+    align.addEventListener("click", () => this.events.onModelAlignGround());
+
+    row.append(pick, center, reset, frame, align);
+
+    const note = el("div", "hint");
+    note.textContent =
+      "The marker is the pivot; everything saved in the config is relative to the model. " +
+      "Saved in the scene config, per model.";
+    const wrap = el("div", "boxtools");
+    wrap.append(row, note);
+    return wrap;
+  }
+
+  /** "Flip model 180°" checkbox (View tab) — for exports that land upside-down. */
+  private flipField(): HTMLElement {
+    const row = el("div", "check");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.addEventListener("change", () => {
+      this.events.onWorld({ flip: input.checked });
+    });
+    this.flipInput = input;
+    const text = document.createElement("label");
+    text.textContent = "Flip model 180° (for upside-down exports)";
+    row.append(input, text);
+    const note = el("div", "hint");
+    note.textContent = "Models render exactly as exported; flip when the ceiling is the floor. Saved in the scene config.";
+    const wrap = el("div", "field");
+    wrap.append(row, note);
     return wrap;
   }
 

@@ -394,6 +394,53 @@ body {
   border-color: var(--panel-border-strong);
 }
 
+/* ---------- mode pill (top-right, left of the gear) ---------- */
+
+#mode-pill {
+  top: 16px;
+  right: 62px;
+  height: 38px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+#mode-pill:hover {
+  color: var(--text);
+  border-color: var(--panel-border-strong);
+}
+
+#mode-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+#mode-pill.edit {
+  color: var(--text);
+  border-color: var(--panel-border-strong);
+}
+
+#mode-pill.edit::before {
+  background: var(--ok);
+}
+
 #settings {
   top: 64px;
   right: 16px;

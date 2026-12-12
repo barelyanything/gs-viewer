@@ -1,4 +1,5 @@
 import type { MoveMode } from "../movement/fps-controller";
+import type { AppMode } from "../app-mode";
 
 export interface LoadedFileStatus {
   name: string;
@@ -6,13 +7,29 @@ export interface LoadedFileStatus {
   splatCount: number;
 }
 
+/** Hints strips per state — the box editor's map wins while it is active. */
+const HINTS_VIEW =
+  "<b>WASD</b> move · mouse look · <b>Ctrl</b> crouch · <b>Space</b> jump · " +
+  "<b>0–9</b> saved views · <b>Esc</b> release";
+const HINTS_EDIT =
+  "<b>WASD</b> move · <b>P</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · " +
+  "<b>Space</b> jump (walk) · <b>B</b> box · <b>F</b> pick up/drop · <b>H/J</b> thickness · " +
+  "<b>I/O</b> height · <b>K/L</b> width · <b>,.</b> rotate · <b>G</b> boxes · <b>H</b> hide";
+const HINTS_BOX_EDITOR =
+  "<b>click</b> select a box · drag to move · <b>H/J</b> thickness · <b>I/O</b> height · " +
+  "<b>K/L</b> width · <b>,.</b> rotate · <b>Del</b> delete · <b>Esc</b> deselect · <b>Tab</b> exit";
+
+const SPLAT_EXTENSIONS = [".ply", ".sog", ".spz", ".splat", ".ksplat"];
+
 /**
- * Builds and updates the whole HUD overlay (crosshair, status, hints,
- * progress bar, drop zone, toasts, overlays). The HUD is pointer-events:
- * none — panels added in later phases opt back in per element.
+ * Builds and updates the whole HUD overlay (mode pill, crosshair, status,
+ * hints, progress bar, drop zone, toasts, overlays). The HUD is
+ * pointer-events: none — interactive elements opt back in per element.
  */
 export class Hud {
   private readonly root: HTMLElement;
+  private readonly modePill: HTMLElement;
+  private readonly modeName: HTMLElement;
   private readonly crosshair: HTMLElement;
   private readonly status: HTMLElement;
   private readonly statusFile: HTMLElement;
@@ -21,8 +38,12 @@ export class Hud {
   private readonly statusMode: HTMLElement;
   private readonly statusSize: HTMLElement;
   private readonly emptyCard: HTMLElement;
+  private readonly cardTitle: HTMLElement;
+  private readonly cardText: HTMLElement;
+  private readonly cardMeta: HTMLElement;
   private readonly resume: HTMLElement;
   private readonly hints: HTMLElement;
+  private readonly resumeKeys: HTMLElement;
   private readonly progress: HTMLElement;
   private readonly progressFill: HTMLElement;
   private readonly progressLabel: HTMLElement;
@@ -32,8 +53,14 @@ export class Hud {
 
   hasFile = false;
   /** Box editor active — hides the click-to-resume card, swaps hints. */
-  private editMode = false;
-  private savedHints: string | null = null;
+  private editorActive = false;
+  /** App mode (view/edit) — drives the pill + the hints strip. */
+  private appMode: AppMode = "view";
+  private onModeToggle: (() => void) | null = null;
+  /** H hides the hints strip for the session. */
+  private hintsHidden = false;
+  /** A splat accepted in view mode, waiting for its config (renders nothing). */
+  private cardPendingFile: File | null = null;
 
   /** Drop-zone overlay element — handed to FileDrop. */
   readonly dropZone: HTMLElement;
@@ -43,6 +70,16 @@ export class Hud {
 
   constructor(root: HTMLElement) {
     this.root = root;
+
+    // Mode pill — the always-visible mode indicator/switch (top-right).
+    this.modePill = document.createElement("button");
+    this.modePill.id = "mode-pill";
+    this.modePill.setAttribute("aria-label", "Switch between view and edit mode");
+    this.modePill.addEventListener("click", () => this.onModeToggle?.());
+    this.modeName = document.createElement("span");
+    this.modeName.id = "mode-name";
+    this.modePill.append(this.modeName);
+    this.setAppMode("view");
 
     this.crosshair = el("div", "crosshair");
     this.crosshair.id = "crosshair";
@@ -58,18 +95,18 @@ export class Hud {
 
     this.emptyCard = el("div");
     this.emptyCard.id = "empty-card";
-    const h1 = document.createElement("h1");
-    h1.textContent = "gs-viewer";
-    const p = document.createElement("p");
-    p.textContent = "Drop a gaussian splat file to start";
-    const fmts = document.createElement("div");
-    fmts.className = "fmts";
-    for (const ext of [".ply", ".sog", ".spz", ".splat", ".ksplat"]) {
+    this.cardTitle = document.createElement("h1");
+    this.cardTitle.textContent = "gs-viewer";
+    this.cardText = document.createElement("p");
+    this.cardText.textContent = "Drop a gaussian splat file to start";
+    this.cardMeta = document.createElement("div");
+    this.cardMeta.className = "fmts";
+    this.cardMeta.append(...SPLAT_EXTENSIONS.map((ext) => {
       const chip = document.createElement("span");
       chip.textContent = ext;
-      fmts.append(chip);
-    }
-    this.emptyCard.append(h1, p, fmts);
+      return chip;
+    }));
+    this.emptyCard.append(this.cardTitle, this.cardText, this.cardMeta);
     this.emptyCard.classList.add("on");
 
     this.resume = el("div");
@@ -77,16 +114,14 @@ export class Hud {
     const big = document.createElement("div");
     big.className = "big";
     big.textContent = "Click to look around";
-    const keys = document.createElement("div");
-    keys.className = "keys";
-    keys.textContent =
-      "WASD move · P walk/fly · Q/E up/down · Ctrl crouch · Space jump · Esc release";
-    this.resume.append(big, keys);
+    this.resumeKeys = document.createElement("div");
+    this.resumeKeys.className = "keys";
+    this.refreshResume();
+    this.resume.append(big, this.resumeKeys);
 
     this.hints = el("div");
     this.hints.id = "hints";
-    this.hints.innerHTML =
-      "<b>WASD</b> move · <b>P</b> walk/fly · <b>Q/E</b> up/down (fly) · <b>Ctrl</b> crouch · <b>Space</b> jump (walk) · <b>B</b> box · <b>F</b> pick up/drop · <b>H/J</b> thickness · <b>I/O</b> height · <b>K/L</b> width · <b>,.</b> rotate · <b>G</b> boxes · <b>H</b> hide";
+    this.refreshHints();
 
     this.progress = el("div");
     this.progress.id = "progress";
@@ -119,6 +154,7 @@ export class Hud {
     this.fatal.append(fh, this.fatalMsg);
 
     this.root.append(
+      this.modePill,
       this.crosshair,
       this.status,
       this.emptyCard,
@@ -145,10 +181,92 @@ export class Hud {
 
   // ------------------------------------------------------------------ state
 
+  /** Update the mode pill + the hints strip for the app mode. */
+  setAppMode(mode: AppMode, onToggle?: () => void): void {
+    if (onToggle) this.onModeToggle = onToggle;
+    const changed = this.appMode !== mode;
+    this.appMode = mode;
+    this.modeName.textContent = mode;
+    this.modePill.classList.toggle("edit", mode === "edit");
+    if (changed) {
+      this.refreshHints();
+      this.refreshResume();
+    }
+  }
+
+  /**
+   * The resume card's key line per mode — view mode omits P (it's gated);
+   * edit mode advertises the full map.
+   */
+  private refreshResume(): void {
+    this.resumeKeys.textContent =
+      this.appMode === "edit"
+        ? "WASD move · P walk/fly · Q/E up/down · Ctrl crouch · Space jump · Esc release"
+        : "WASD move · mouse look · Ctrl crouch · Space jump · 0–9 views · Esc release";
+  }
+
+  /**
+   * A splat accepted in view mode that is holding for its config (view mode
+   * renders nothing without one). `null` clears the state.
+   */
+  setSplatPending(file: File | null): void {
+    this.cardPendingFile = file;
+    this.refreshCard();
+  }
+
+  private refreshCard(): void {
+    if (this.hasFile) {
+      this.emptyCard.classList.remove("on");
+      return;
+    }
+    this.emptyCard.classList.add("on");
+    if (this.cardPendingFile) {
+      const name = this.cardPendingFile.name;
+      const base = name.replace(/\.[^.]+$/, "") || name;
+      this.cardTitle.textContent = name;
+      this.cardText.textContent =
+        `config required — drop ${base}.gs.json to start this scene ` +
+        "(or switch to EDIT to configure it from scratch)";
+      this.cardMeta.replaceChildren(
+        ...[ ".gs.json" ].map((ext) => {
+          const chip = document.createElement("span");
+          chip.textContent = ext;
+          return chip;
+        }),
+      );
+    } else {
+      this.cardTitle.textContent = "gs-viewer";
+      this.cardText.textContent = "Drop a gaussian splat file to start";
+      this.cardMeta.replaceChildren(
+        ...SPLAT_EXTENSIONS.map((ext) => {
+          const chip = document.createElement("span");
+          chip.textContent = ext;
+          return chip;
+        }),
+      );
+    }
+  }
+
+  /** Redraw the hints strip for (app mode, box editor, hidden) state. */
+  private refreshHints(): void {
+    if (this.hintsHidden) {
+      this.hints.classList.remove("on");
+      return;
+    }
+    const html = this.editorActive
+      ? HINTS_BOX_EDITOR
+      : this.appMode === "edit"
+        ? HINTS_EDIT
+        : HINTS_VIEW;
+    if (this.hints.innerHTML !== html) this.hints.innerHTML = html;
+    this.hints.classList.add("on");
+  }
+
   setFile(status: LoadedFileStatus | null): void {
     this.hasFile = status !== null;
+    if (!status) this.cardPendingFile = null;
     this.status.classList.toggle("on", status !== null);
-    this.emptyCard.classList.toggle("on", status === null);
+    this.refreshCard();
     this.resume.classList.remove("on");
     this.statusSize.textContent = "";
     if (!status) return;
@@ -160,8 +278,8 @@ export class Hud {
   setLocked(locked: boolean): void {
     this.crosshair.classList.toggle("on", locked);
     if (!locked) {
-      // No resume card in edit mode — the free cursor *is* the editor.
-      this.resume.classList.toggle("on", this.hasFile && !this.editMode);
+      // No resume card in box-editor editing — the free cursor *is* the editor.
+      this.resume.classList.toggle("on", this.hasFile && !this.editorActive);
     } else {
       this.resume.classList.remove("on");
     }
@@ -171,19 +289,11 @@ export class Hud {
     this.statusMode.textContent = mode.toUpperCase();
   }
 
-  /** Swap the hints strip for the editor's gesture map in edit mode. */
+  /** Swap the hints strip for the editor's gesture map (box editor on/off). */
   setEditMode(on: boolean): void {
-    if (this.editMode === on) return;
-    this.editMode = on;
-    if (on) {
-      if (this.savedHints === null) this.savedHints = this.hints.innerHTML;
-      this.hints.innerHTML =
-        "<b>hover + Select</b> to move a box · <b>H/J</b> thickness · <b>I/O</b> height · " +
-        "<b>K/L</b> width · <b>,.</b> rotate · <b>Enter</b> select · <b>Del</b> delete · <b>Esc</b> deselect · <b>Tab</b> exit";
-    } else if (this.savedHints !== null) {
-      this.hints.innerHTML = this.savedHints;
-      this.savedHints = null;
-    }
+    if (this.editorActive === on) return;
+    this.editorActive = on;
+    this.refreshHints();
     // Leaving: the caller re-syncs setLocked, which restores the card if the
     // pointer is free.
     this.resume.classList.toggle("on", this.hasFile);
@@ -204,7 +314,9 @@ export class Hud {
     this.fatal.classList.add("on");
   }
 
+  /** H hides the hints strip for the rest of the session. */
   hideHints(): void {
+    this.hintsHidden = true;
     this.hints.classList.remove("on");
   }
 

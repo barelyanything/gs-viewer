@@ -76,11 +76,20 @@ export interface GsConfig {
   format: typeof CONFIG_FORMAT;
   version: number;
   scene: ConfigScene;
-  world: { scale: number; showGrid: boolean; showPivotMarker: boolean };
+  /**
+   * `flip` — whether the 3DGS (-Y up) → three.js (+Y up) flip is applied.
+   * Absent in configs saved before it existed; those parse to `true`
+   * (see below) because every old config was saved under the legacy
+   * auto-flip default, so they keep rendering exactly as before.
+   */
+  world: { scale: number; flip: boolean; showGrid: boolean; showPivotMarker: boolean };
   /** Model transform — null for configs saved before it existed. */
   model: ConfigModel | null;
   camera: ConfigCamera;
-  /** Fly/walk mode — null for configs saved before it existed. */
+  /**
+   * Fly/walk mode — null for configs saved before it existed. View mode
+   * falls back to walk for such configs; edit mode keeps whatever is set.
+   */
   mode: "walk" | "fly" | null;
   /** Spawn view — null for a config saved before any spawn was captured. */
   spawn: ConfigSpawn | null;
@@ -231,6 +240,9 @@ export function parseConfig(text: string): GsConfig {
     scene,
     world: {
       scale: num(worldRaw.scale, 1, "world.scale"),
+      // Missing flip (old configs) → true: they were all saved under the
+      // legacy auto-flip default, so they must keep the flipped look.
+      flip: typeof worldRaw.flip === "boolean" ? worldRaw.flip : true,
       showGrid: typeof worldRaw.showGrid === "boolean" ? worldRaw.showGrid : true,
       showPivotMarker: typeof worldRaw.showPivotMarker === "boolean" ? worldRaw.showPivotMarker : true,
     },
@@ -265,7 +277,7 @@ function parseModel(mr: Record<string, unknown>): ConfigModel {
 
 export interface ConfigBuildInput {
   scene: ConfigScene;
-  world: { scale: number; showGrid: boolean; showPivotMarker: boolean };
+  world: { scale: number; flip: boolean; showGrid: boolean; showPivotMarker: boolean };
   model: ConfigModel | null;
   camera: ConfigCamera;
   mode: "walk" | "fly" | null;
@@ -283,6 +295,7 @@ export function buildConfig(input: ConfigBuildInput): GsConfig {
     scene: { ...input.scene },
     world: {
       scale: input.world.scale,
+      flip: input.world.flip,
       showGrid: input.world.showGrid,
       showPivotMarker: input.world.showPivotMarker,
     },

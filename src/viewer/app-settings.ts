@@ -55,7 +55,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   world: {
     scale: 1,
-    flip: true,
+    // No auto-flip: models render exactly as exported. Exports that land
+    // upside-down get an explicit flip (View tab in edit mode) and a
+    // per-scene config remembers it — the app never guesses.
+    flip: false,
     renderScale: 1,
     showGrid: true,
     showPivotMarker: true,

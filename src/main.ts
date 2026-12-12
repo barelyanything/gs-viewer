@@ -21,6 +21,8 @@ import {
   type WorldSettings,
 } from "./viewer/app-settings";
 import { hFovFromLens } from "./viewer/camera";
+import { pickScenePoint } from "./viewer/pick";
+import { modeFromUrl, urlForMode, type AppMode } from "./app-mode";
 import { RevealController, type RevealSinks } from "./viewer/reveal";
 import {
   buildConfig,
@@ -38,6 +40,8 @@ import {
 import { Hud } from "./ui/hud";
 import {
   SettingsPanel,
+  type ModelPatch,
+  type ModelUi,
 } from "./ui/settings-panel";
 import { BoxEditor } from "./ui/box-editor";
 import { PresetsPanel } from "./ui/presets-panel";
@@ -109,7 +113,14 @@ function main(): void {
   controls.onLockChange = (locked) => hud.setLocked(locked);
   controls.onModeChange = (mode) => {
     if (!editor.active) hud.setMode(mode);
+    presets.setMoveMode(mode);
   };
+  controls.onSwitchBlocked = () =>
+    hud.toast(
+      "Walk/fly is part of the scene config — switch to EDIT to change it",
+      "info",
+      4000,
+    );
   controls.applySettings(fpsFromApp(settings));
 
   // Box editor (Tab): owns its own key/mouse handlers; the controller's
@@ -210,13 +221,30 @@ function main(): void {
     onReplayReveal: () => {
       startReveal();
     },
+    onModel: (patch) => applyModel(patch),
+    onModelPivotPick: () => setPivotPicking(!pivotPicking),
+    onModelCenterPivot: () => commitModelPreset(true),
+    onModelReset: () => commitModelPreset(false),
+    onModelFrame: () => frameModel(),
+    onModelAlignGround: () => alignGround(),
   });
 
-  // Views tab (presets): capture/rename/delete camera poses, keys 1–9.
+  // Views tab (presets): capture/rename/delete camera poses, keys 1–9,
+  // plus the walk/fly switch and spawn capture.
   const presets = new PresetsPanel({
     getPose: readPose,
     onApply: (pose) => goToPose(pose, false),
     onSaveConfig: saveConfig,
+    onMoveMode: (mode) => {
+      controls.setMode(mode);
+      hud.setMode(mode);
+    },
+    onSpawnCaptured: () =>
+      hud.toast(
+        "Spawn set to the current pose — it's saved in the config",
+        "ok",
+        4000,
+      ),
     isDisabled: () => editor.active,
   });
   panel.attachViewsBody(presets.host);
@@ -267,8 +295,111 @@ function main(): void {
     }
     viewer.alignGround();
     clampPlayerToScene();
+    syncModelPanel();
     hud.toast("Aligned the model to the ground", "info", 4000);
   }
+
+  // ------------------------------------------------- model tab (edit mode)
+
+  /** Click-to-place-pivot armed (Model tab button). */
+  let pivotPicking = false;
+
+  /** The Model tab's pivot, in meters (the config's unit). */
+  function modelUi(): ModelUi {
+    const t = viewer.getModelTransform();
+    const scale = settings.world.scale;
+    return {
+      pivot: [
+        t.pivot[0] * scale,
+        t.pivot[1] * scale,
+        t.pivot[2] * scale,
+      ],
+    };
+  }
+
+  /** Repopulate the Model tab from the live transform. */
+  function syncModelPanel(): void {
+    panel.syncModel(modelUi(), pivotPicking);
+  }
+
+  /** A Model-tab field commit (meters); `undefined` axes are left as-is. */
+  function applyModel(patch: ModelPatch): void {
+    if (!viewer.splatMesh) {
+      hud.toast("Load a splat file first", "info");
+      return;
+    }
+    const t = viewer.getModelTransform();
+    const scale = settings.world.scale;
+    const p = patch.pivot;
+    const pivot = [0, 1, 2].map((i) =>
+      p && p[i] !== undefined ? (p[i] as number) / scale : t.pivot[i],
+    ) as [number, number, number];
+    viewer.setModelTransform({ ...t, pivot });
+    clampPlayerToScene();
+    syncModelPanel();
+  }
+
+  /** The "Center pivot" / "Reset" buttons. */
+  function commitModelPreset(center: boolean): void {
+    if (!viewer.splatMesh) {
+      hud.toast("Load a splat file first", "info");
+      return;
+    }
+    if (center) viewer.centerPivot();
+    else viewer.resetModelTransform();
+    clampPlayerToScene();
+    syncModelPanel();
+  }
+
+  /** Arm/disarm click-to-place-pivot (the free cursor picks a surface point). */
+  function setPivotPicking(on: boolean): void {
+    if (pivotPicking === on) return;
+    pivotPicking = on;
+    controls.lockEnabled = !on && !viewGateActive();
+    if (on && document.pointerLockElement) document.exitPointerLock();
+    panel.setModelPicking(on);
+    hud.toast(
+      on ? "Click the scene to move the pivot (Esc cancels)" : "Pivot picking off",
+      "info",
+      4000,
+    );
+  }
+
+  /**
+   * A clicked world point → the as-loaded pivot coordinate, so the pivot
+   * lands where the user clicked. (world = offset + pivot + s·R·(u − pivot))
+   */
+  function placePivotAt(world: THREE.Vector3): void {
+    const t = viewer.getModelTransform();
+    const v = world
+      .clone()
+      .sub(new THREE.Vector3(...t.offset))
+      .sub(new THREE.Vector3(...t.pivot));
+    v.applyQuaternion(
+      new THREE.Quaternion()
+        .setFromEuler(new THREE.Euler(t.rot.x, t.rot.y, t.rot.z))
+        .invert(),
+    );
+    v.multiplyScalar(1 / Math.max(t.scale, 1e-4));
+    const pivot = new THREE.Vector3(...t.pivot).add(v);
+    viewer.setModelTransform({ ...t, pivot: [pivot.x, pivot.y, pivot.z] });
+    clampPlayerToScene();
+    syncModelPanel();
+  }
+
+  const onPivotPickClick = (e: MouseEvent): void => {
+    if (!pivotPicking || editor.active) return;
+    const point = pickScenePoint(viewer, e.clientX, e.clientY);
+    if (!point) return;
+    placePivotAt(point);
+    setPivotPicking(false);
+  };
+  viewer.renderer.domElement.addEventListener("click", onPivotPickClick);
+
+  const onPivotPickKey = (e: KeyboardEvent): void => {
+    if (e.code === "Escape" && pivotPicking) setPivotPicking(false);
+  };
+  window.addEventListener("keydown", onPivotPickKey);
 
   function patchCamera(patch: Partial<CameraSettings>): void {
     applySettings({ ...settings, camera: { ...settings.camera, ...patch } });
@@ -350,6 +481,10 @@ function main(): void {
     getSceneInfo: () => sceneInfo,
     getPendingConfig: () => pendingConfig,
     setPendingConfig: (c: GsConfig | null) => storePending(c),
+    getAppMode: () => appMode,
+    setAppMode,
+    getPendingSplat: () => pendingSplatFile,
+    getActiveConfig: () => activeConfig,
     config: {
       parseConfig,
       configMatchesScene,
@@ -360,6 +495,19 @@ function main(): void {
   };
 
   let loading = false;
+
+  // --------------------------------------------------------------- app mode
+
+  /**
+   * The top-level mode: "view" walks a configured scene (and renders
+   * nothing until one exists); "edit" is the authoring tool. `?edit` in the
+   * URL selects it on load; the mode pill switches it at runtime.
+   */
+  let appMode: AppMode = modeFromUrl(window.location.search);
+  /** The config most recently applied (null = no config this session). */
+  let activeConfig: GsConfig | null = null;
+  /** A splat accepted in view mode, holding for its config (never rendered). */
+  let pendingSplatFile: File | null = null;
 
   // ------------------------------------------------- scene identity + config
 
@@ -401,6 +549,76 @@ function main(): void {
     return restored;
   }
 
+  // --------------------------------------------------------------- app mode
+
+  /**
+   * The strict view-mode gate: in view mode the scene renders and navigation
+   * is unlocked only once it is configured (a scene has loaded, which in
+   * view mode always came with a config). Edit mode is never gated.
+   */
+  function viewGateActive(): boolean {
+    return appMode === "view" && !sceneInfo;
+  }
+
+  /** Apply every mode-dependent gate: UI visibility, keys, pointer lock. */
+  function applyModeGates(): void {
+    panel.setVisible(appMode === "edit");
+    editor.enabled = appMode === "edit";
+    controls.modeSwitchEnabled = appMode === "edit";
+    if (!editor.enabled && editor.active) editor.exit();
+    if (!controls.modeSwitchEnabled && pivotPicking) setPivotPicking(false);
+    controls.lockEnabled = !viewGateActive() && !pivotPicking;
+    presets.setMoveMode(controls.mode);
+    hud.setAppMode(appMode, () =>
+      setAppMode(appMode === "view" ? "edit" : "view"),
+    );
+    hud.setLocked(controls.locked);
+  }
+
+  /** Switch the app mode; `push=false` handles back/forward (popstate). */
+  function setAppMode(mode: AppMode, push = true): void {
+    if (mode === appMode) return;
+    appMode = mode;
+    if (push) window.history.pushState({}, "", urlForMode(mode));
+    applyModeGates();
+    if (mode === "view") {
+      // View mode moves as the config says; a config-less viewer walks.
+      controls.setMode(activeConfig?.mode ?? "walk");
+      hud.setMode(controls.mode);
+    }
+    // A model that was accepted-but-not-rendered (the strict view gate)
+    // starts rendering now that we're the authoring tool.
+    if (mode === "edit" && pendingSplatFile) {
+      const file = pendingSplatFile;
+      pendingSplatFile = null;
+      hud.setSplatPending(null);
+      void loadSplat(file);
+    }
+    hud.toast(
+      mode === "edit"
+        ? "Edit mode — full scene tooling"
+        : "View mode — navigation only",
+      "info",
+      3000,
+    );
+  }
+
+  // Back/forward across mode switches (pushState history entries).
+  window.addEventListener("popstate", () => {
+    const mode = modeFromUrl(window.location.search);
+    if (mode !== appMode) setAppMode(mode, false);
+  });
+
+  // Apply the gates for the URL-selected mode (and note an ?edit start).
+  applyModeGates();
+  if (appMode === "edit") {
+    hud.toast(
+      "Edit mode — full scene tooling (drop a model to configure it)",
+      "info",
+      5000,
+    );
+  }
+
   async function handleConfigFile(file: File): Promise<void> {
     let text: string;
     try {
@@ -427,6 +645,14 @@ function main(): void {
         "info",
         5000,
       );
+      // A model that was accepted-but-not-rendered by the strict view gate
+      // can start now: the config it was waiting for has arrived.
+      if (pendingSplatFile) {
+        const file = pendingSplatFile;
+        pendingSplatFile = null;
+        hud.setSplatPending(null);
+        void loadSplat(file);
+      }
       return;
     }
 
@@ -572,19 +798,26 @@ function main(): void {
   /** Apply a parsed config to the loaded scene (scale, model, camera, boxes, views, spawn). */
   function applyConfig(config: GsConfig): void {
     if (!sceneInfo) return;
+    activeConfig = config;
     // 1) World scale first — the model transform + boxes below are stored in
     //    meters and converted with the *new* scale. Visibility toggles ride
-    //    along too (they are view preferences, not per-scene transforms).
+    //    along too; the flip is per-scene orientation, applied before any
+    //    ground alignment the load flow does afterwards.
     patchWorld({
       scale: config.world.scale,
+      flip: config.world.flip,
       showGrid: config.world.showGrid,
       showPivotMarker: config.world.showPivotMarker,
     });
     patchBoxes({ showBoxes: config.showBoxes ?? settings.boxes.showBoxes });
-    if (config.mode) {
-      controls.setMode(config.mode);
-      hud.setMode(config.mode);
-    }
+    // Movement: the config's mode, else view mode walks and edit keeps
+    // whatever is set.
+    const moveMode =
+      appMode === "view"
+        ? config.mode ?? "walk"
+        : config.mode ?? controls.mode;
+    controls.setMode(moveMode);
+    hud.setMode(moveMode);
 
     // 2) Model transform: meters → scene units via the (new) scale.
     if (config.model) {
@@ -647,6 +880,10 @@ function main(): void {
 
     // 6) Snap to the spawn view (instant — the config defines the start).
     if (config.spawn) goToPose(config.spawn, true);
+
+    // The pivot may have moved with the model transform — resync the UI.
+    syncModelPanel();
+    presets.setMoveMode(controls.mode);
   }
 
   /** Assemble the current app state into a config and download it. */
@@ -688,6 +925,7 @@ function main(): void {
       },
       world: {
         scale: settings.world.scale,
+        flip: settings.world.flip,
         showGrid: settings.world.showGrid,
         showPivotMarker: settings.world.showPivotMarker,
       },
@@ -712,43 +950,71 @@ function main(): void {
       hud.toast("A file is already loading — one moment", "info");
       return;
     }
+    // Strict view gate: view mode renders only configured scenes. A model
+    // that arrives without a config is accepted but never rendered — the
+    // card asks for its .gs.json (or a switch to EDIT, which renders it).
+    if (appMode === "view" && !pendingConfig) {
+      pendingSplatFile = file;
+      hud.setSplatPending(file);
+      controls.lockEnabled = false;
+      hud.toast(
+        `${file.name} accepted — no config: drop ${configFileName(file.name)} to start`,
+        "info",
+        8000,
+      );
+      return;
+    }
+
     loading = true;
     hud.setProgress(0.03, `Reading ${file.name}…`);
     try {
       const info = await viewer.loadSplat(file, (f) =>
         hud.setProgress(0.03 + f * 0.97, `Decoding ${file.name}…`),
       );
-      // Align the model to the ground and frame the content (ignores strays)
-      viewer.alignGround();
-      const contentBox = viewer.contentBoxInWorld();
-      if (contentBox) autoFitCamera(viewer.camera, contentBox);
-      controls.syncFromCamera();
-      controls.setMode("fly");
-      // Boxes/views were placed for the previous scene; the new floor is
-      // unknown. (A matching pending config re-applies its set below.)
-      boxManager.clear();
-      editor.select(null);
-      panel.setBoxCount(0);
-      presets.setViews([]);
-      presets.setSpawn(null);
-      // Capture the spawn view — the frame-model pose (auto, key 0).
-      presets.captureSpawn();
-      clampPlayerToScene();
-
       sceneInfo = { name: info.fileName, size: file.size };
       hud.setFile({
         name: info.fileName,
         size: info.fileSize,
         splatCount: info.splatCount,
       });
-      hud.setMode(controls.mode);
       hud.toast(
         `Loaded ${info.fileName} · ${formatCount(info.splatCount)} splats`,
         "ok",
       );
 
-      // Apply a config that arrived before this file (same-time drop works).
+      // A config that arrived with/before this file (same-time drop) is
+      // authoritative: apply it BEFORE the auto align/frame/spawn-capture,
+      // so the saved placement (including the flip) is what the scene
+      // settles on. Without one, build the default walkable setup.
+      const hadPendingConfig = pendingConfig !== null;
       tryApplyPending();
+      if (!hadPendingConfig) {
+        // Align the model to the ground and frame the content (ignores strays)
+        viewer.alignGround();
+        const contentBox = viewer.contentBoxInWorld();
+        if (contentBox) autoFitCamera(viewer.camera, contentBox);
+        controls.syncFromCamera();
+        // Boxes/views were placed for the previous scene; the new floor is
+        // unknown.
+        boxManager.clear();
+        editor.select(null);
+        panel.setBoxCount(0);
+        presets.setViews([]);
+        presets.setSpawn(null);
+        // Capture the spawn view — the frame-model pose (auto, key 0).
+        presets.captureSpawn();
+        clampPlayerToScene();
+      }
+
+      // Movement: the config says; else view walks, edit flies.
+      const moveMode = activeConfig?.mode ?? (appMode === "view" ? "walk" : "fly");
+      controls.setMode(moveMode);
+      hud.setMode(controls.mode);
+
+      // Scene is configured — lift any gates (pointer lock, resume card).
+      controls.lockEnabled = !viewGateActive() && !pivotPicking;
+      hud.setLocked(controls.locked);
+      syncModelPanel();
 
       // The scene is set up and framed — play the materialization reveal.
       startReveal();
